@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/mailspace-core", "src-tauri"]
+resolver = "2"
