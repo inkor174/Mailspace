@@ -128,7 +128,7 @@ pub async fn connect(account: &Account, secret: &str) -> Result<ImapSession, Str
     let client = client(account).await?;
     match account.auth_type {
         AuthType::Password => client.login(&account.login_username, secret).await
-            .map_err(auth_error),
+            .map_err(|(error, _)| auth_error(error)),
         AuthType::Google => client.authenticate("XOAUTH2", Xoauth2 {
             response: format!("user={}\x01auth=Bearer {}\x01\x01", account.login_username, secret).into_bytes(),
             sent: false,
