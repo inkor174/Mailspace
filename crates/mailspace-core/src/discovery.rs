@@ -279,8 +279,12 @@ pub fn parse_autodiscover(xml: &str, domain: &str) -> Option<DiscoveryResult> {
         if child_text(protocol, "Type").is_none_or(|value| value.trim() != "IMAP") {
             continue;
         }
-        let host = child_text(protocol, "Server")?.trim().to_ascii_lowercase();
-        let port = child_text(protocol, "Port")?.trim().parse::<u16>().ok()?;
+        let Some(host) = child_text(protocol, "Server").map(|value| value.trim().to_ascii_lowercase()) else {
+            continue;
+        };
+        let Some(port) = child_text(protocol, "Port").and_then(|value| value.trim().parse::<u16>().ok()) else {
+            continue;
+        };
         if !valid_domain(&host) || port == 0 {
             continue;
         }
@@ -550,5 +554,13 @@ mod tests {
             Some(("Google", "imap.gmail.com", false))
         );
         assert!(mx_provider("mail.unknown.example").is_none());
+    }
+
+    #[test]
+    fn autodiscover_skips_invalid_protocol_and_accepts_nonstandard_port() {
+        let xml = r#"<Autodiscover><Response><Account><Protocol><Type>IMAP</Type><Server>invalid</Server><Port>993</Port><SSL>on</SSL></Protocol><Protocol><Type>IMAP</Type><Server>imap.example.com</Server><Port>1993</Port><SSL>on</SSL></Protocol></Account></Response></Autodiscover>"#;
+        let config = parse_autodiscover(xml, "example.com").unwrap();
+        assert_eq!(config.host, "imap.example.com");
+        assert_eq!(config.port, 1993);
     }
 }

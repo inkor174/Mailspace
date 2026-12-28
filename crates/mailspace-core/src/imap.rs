@@ -11,6 +11,21 @@ fn network_error(_: impl std::fmt::Display) -> String {
     "IMAP connection or command failed. Check the server, port, encryption and credentials.".into()
 }
 
+fn auth_error(error: impl std::fmt::Display) -> String {
+    let detail = error.to_string().to_ascii_lowercase();
+    if detail.contains("imap disabled") || detail.contains("imap access is disabled") {
+        "IMAP is disabled for this account. Enable IMAP in your provider settings.".into()
+    } else if detail.contains("app password") || detail.contains("application-specific password") {
+        "This provider requires an app password. Create one in your account security settings.".into()
+    } else if detail.contains("oauth") || detail.contains("modern authentication") {
+        "This provider requires OAuth2 sign-in. Password authentication is unavailable.".into()
+    } else if detail.contains("too many") || detail.contains("rate limit") || detail.contains("temporarily blocked") {
+        "The provider is limiting sign-in attempts. Wait before trying again.".into()
+    } else {
+        "Authentication failed. Check the password or use an app password if your provider requires one.".into()
+    }
+}
+
 fn safe_filename(name: &str, index: usize) -> String {
     let basename = name.rsplit(['/', '\\']).next().unwrap_or("");
     let clean = basename
@@ -113,7 +128,7 @@ pub async fn connect(account: &Account, secret: &str) -> Result<ImapSession, Str
     let client = client(account).await?;
     match account.auth_type {
         AuthType::Password => client.login(&account.login_username, secret).await
-            .map_err(|_| "Authentication failed. Check the password or use an app password if your provider requires one.".to_string()),
+            .map_err(auth_error),
         AuthType::Google => client.authenticate("XOAUTH2", Xoauth2 {
             response: format!("user={}\x01auth=Bearer {}\x01\x01", account.login_username, secret).into_bytes(),
             sent: false,
@@ -336,7 +351,14 @@ pub async fn set_flag(
 
 #[cfg(test)]
 mod tests {
-    use super::safe_filename;
+    use super::{auth_error, safe_filename};
+    #[test]
+    fn classifies_authentication_errors_without_exposing_server_text() {
+        assert!(auth_error("NO IMAP access is disabled").contains("IMAP is disabled"));
+        assert!(auth_error("Application-specific password required").contains("app password"));
+        assert!(auth_error("Too many connections").contains("limiting"));
+        assert!(!auth_error("user@example.com secret123 invalid").contains("secret123"));
+    }
     #[test]
     fn strips_path_and_control_characters_from_attachment_names() {
         assert_eq!(safe_filename("../private\\report\n.pdf", 0), "report.pdf");

@@ -6,3 +6,4 @@
 - Added Mail providers settings for search, update, custom configurations, cache reset, and credential-free import/export.
 - Added Google OAuth2 PKCE and IMAP XOAUTH2 foundation. The Google action is shown only in builds with a Desktop OAuth Client ID.
 - Migrated existing account rows without changing their password authentication or login names.
+- Classified common IMAP authentication failures (disabled IMAP, app password, OAuth requirement, provider limits) without displaying raw server responses.
