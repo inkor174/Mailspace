@@ -11,7 +11,7 @@
 
 ## Still required before a product release
 
-- Compile and run Rust tests and a Tauri build. The current Windows host lacks `link.exe` and Windows SDK; a pre-existing Visual Studio Installer process blocked the attempted Build Tools installation.
+- Compile a Tauri desktop build. Rust-core tests pass in GitHub Actions on Linux. The current Windows host lacks `link.exe` and Windows SDK; a pre-existing Visual Studio Installer process blocked the attempted Build Tools installation.
 - Test against real IMAP servers and add automated protocol fixtures.
 - IMAP IDLE and periodic background synchronization with reconnect/backoff.
 - Full folder discovery/sync, robust MIME previews and attachment detection, remote flag/deletion reconciliation, and body search.
