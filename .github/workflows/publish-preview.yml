@@ -1,0 +1,36 @@
+name: Publish MailSpace preview
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/publish-preview.yml
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: mailspace-windows-nsis
+          run-id: 52259662890
+          github-token: ${{ github.token }}
+          path: release-assets
+      - name: Verify installer
+        run: |
+          test -f release-assets/MailSpace_0.1.0_x64-setup.exe
+          sha256sum release-assets/MailSpace_0.1.0_x64-setup.exe
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.1.0-preview.1 release-assets/MailSpace_0.1.0_x64-setup.exe \
+            --repo "$GITHUB_REPOSITORY" \
+            --target 4b5db5a112e10beb54bf8b663807baa33b4968e0 \
+            --title "MailSpace 0.1.0 Preview 1" \
+            --notes-file RELEASE_NOTES.md \
+            --prerelease
