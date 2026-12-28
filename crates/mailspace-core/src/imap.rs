@@ -90,10 +90,10 @@ impl Authenticator for Xoauth2 {
 pub async fn connect(account: &Account, secret: &str) -> Result<ImapSession, String> {
     let client = client(account).await?;
     match account.auth_type {
-        AuthType::Password => client.login(&account.email, secret).await
+        AuthType::Password => client.login(&account.login_username, secret).await
             .map_err(|_| "Authentication failed. Check the password or use an app password if your provider requires one.".to_string()),
         AuthType::Google => client.authenticate("XOAUTH2", Xoauth2 {
-            response: format!("user={}\x01auth=Bearer {}\x01\x01", account.email, secret).into_bytes(),
+            response: format!("user={}\x01auth=Bearer {}\x01\x01", account.login_username, secret).into_bytes(),
             sent: false,
         }).await.map_err(|_| "Google authorization failed. Sign in with Google again.".to_string()),
     }

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub struct Account {
     pub id: String,
     pub email: String,
+    pub login_username: String,
     pub name: String,
     pub host: String,
     pub port: u16,
@@ -34,6 +35,8 @@ pub enum AuthType {
 #[serde(rename_all = "camelCase")]
 pub struct NewAccount {
     pub email: String,
+    #[serde(default)]
+    pub login_username: Option<String>,
     pub name: String,
     pub host: String,
     pub port: u16,

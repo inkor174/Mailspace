@@ -6,6 +6,7 @@ export const isDesktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' 
 
 export const accountInputSchema = z.object({
   email: z.email(), name: z.string().trim().min(1), host: z.string().trim().min(1),
+  loginUsername: z.string().trim().min(1).optional(),
   port: z.number().int().min(1).max(65535), encryption: z.enum(['tls', 'starttls']),
   password: z.string().min(1),
 });

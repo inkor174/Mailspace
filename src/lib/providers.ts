@@ -1,10 +1,35 @@
+import snapshot from './ispdb-snapshot.json';
+
 export type ImapSettings = { host: string; port: number; encryption: 'tls' | 'starttls' };
 export type ProviderMatch = ImapSettings & {
   name: string;
-  source: 'local' | 'thunderbird';
+  source: 'local' | 'ispdb-local' | 'thunderbird';
+  usernamePattern: string;
+  authMethods: string[];
   requiresOAuth?: boolean;
   unsupportedLogin?: boolean;
 };
+
+type SnapshotServer = { host: string; port: number; encryption: 'tls' | 'starttls'; username: string; authentication: string[] };
+type SnapshotProvider = { name: string; domains: string[]; servers: SnapshotServer[]; sourceFile: string };
+const snapshotByDomain = new Map<string, SnapshotProvider>();
+for (const provider of snapshot.providers as SnapshotProvider[]) {
+  for (const domain of provider.domains) if (!snapshotByDomain.has(domain)) snapshotByDomain.set(domain, provider);
+}
+export const ispdbInfo = { version: snapshot.version, updatedAt: snapshot.updatedAt, domainCount: snapshot.domainCount, providerCount: snapshot.providerCount };
+
+export function resolveLoginUsername(pattern: string, email: string): string | null {
+  const domain = emailDomain(email);
+  if (!domain) return null;
+  const localPart = email.trim().split('@')[0];
+  const resolved = (pattern || '%EMAILADDRESS%')
+    .replaceAll('%EMAILADDRESS%', email.trim())
+    .replaceAll('%EMAILLOCALPART%', localPart)
+    .replaceAll('%EMAILDOMAIN%', domain);
+  return resolved && !resolved.includes('%') && !/[\r\n\x00-\x1f]/.test(resolved) ? resolved : null;
+}
+
+const validHost = (host: string) => /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host);
 
 const groups: Array<[string, string, string[]]> = [
   ['Google', 'imap.gmail.com', ['gmail.com', 'googlemail.com']],
@@ -23,7 +48,11 @@ const groups: Array<[string, string, string[]]> = [
 
 const known = new Map<string, ProviderMatch>();
 for (const [name, host, domains] of groups) {
-  for (const domain of domains) known.set(domain, { name, host, port: 993, encryption: 'tls', source: 'local', requiresOAuth: name === 'Microsoft' });
+  for (const domain of domains) known.set(domain, {
+    name, host, port: 993, encryption: 'tls', source: 'local', usernamePattern: '%EMAILADDRESS%',
+    authMethods: name === 'Microsoft' ? ['oauth2'] : name === 'Google' ? ['oauth2', 'password-cleartext'] : ['password-cleartext'],
+    requiresOAuth: name === 'Microsoft',
+  });
 }
 
 export function emailDomain(email: string): string | null {
@@ -33,7 +62,24 @@ export function emailDomain(email: string): string | null {
 
 export function knownProvider(email: string): ProviderMatch | null {
   const domain = emailDomain(email);
-  return domain ? known.get(domain) ?? null : null;
+  if (!domain) return null;
+  const curated = known.get(domain);
+  if (curated) return curated;
+  const provider = snapshotByDomain.get(domain);
+  if (!provider) return null;
+  const candidates = provider.servers.map(server => {
+    const host = server.host.replaceAll('%EMAILDOMAIN%', domain).replaceAll('%EMAILADDRESS%', email.trim().toLowerCase());
+    const authMethods = server.authentication;
+    if (!validHost(host) || server.port < 1 || server.port > 65535) return null;
+    return {
+      name: provider.name, host, port: server.port, encryption: server.encryption,
+      source: 'ispdb-local' as const, usernamePattern: server.username || '%EMAILADDRESS%', authMethods,
+      requiresOAuth: authMethods.length > 0 && authMethods.every(method => method === 'oauth2'),
+      unsupportedLogin: !resolveLoginUsername(server.username, email),
+    };
+  }).filter((candidate): candidate is NonNullable<typeof candidate> => candidate !== null);
+  return candidates.find(candidate => candidate.encryption === 'tls' && !candidate.unsupportedLogin)
+    ?? candidates.find(candidate => !candidate.unsupportedLogin) ?? candidates[0] ?? null;
 }
 
 export function providerSettings(email: string): ImapSettings | null {
@@ -60,12 +106,12 @@ export async function lookupProvider(email: string, signal?: AbortSignal): Promi
     const encryption: ImapSettings['encryption'] | null = socketType === 'SSL' ? 'tls' : socketType === 'STARTTLS' ? 'starttls' : null;
     const username = server.querySelector('username')?.textContent?.trim() ?? '%EMAILADDRESS%';
     const authentications = Array.from(server.querySelectorAll('authentication')).map(item => item.textContent?.trim().toLowerCase());
-    if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host) || !Number.isInteger(port) || port < 1 || port > 65535 || !encryption) return null;
+    if (!validHost(host) || !Number.isInteger(port) || port < 1 || port > 65535 || !encryption) return null;
     return {
       name: (() => { const label = document.querySelector('displayShortName')?.textContent?.trim() || domain; return /^[\x20-\x7e]+$/.test(label) ? label : domain; })(),
-      host, port, encryption, source: 'thunderbird' as const,
+      host, port, encryption, source: 'thunderbird' as const, usernamePattern: username, authMethods: authentications.filter((item): item is string => !!item),
       requiresOAuth: authentications.length > 0 && authentications.every(item => item === 'oauth2'),
-      unsupportedLogin: username !== '%EMAILADDRESS%',
+      unsupportedLogin: !resolveLoginUsername(username, email),
     };
   }).filter((item): item is NonNullable<typeof item> => item !== null);
   return candidates.find(item => item.encryption === 'tls' && !item.unsupportedLogin)

@@ -14,7 +14,8 @@ impl Store {
                 id TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL,
                 host TEXT NOT NULL, port INTEGER NOT NULL, encryption TEXT NOT NULL,
                 enabled INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'connected',
-                last_sync TEXT, auth_type TEXT NOT NULL DEFAULT 'password'
+                last_sync TEXT, auth_type TEXT NOT NULL DEFAULT 'password',
+                login_username TEXT NOT NULL DEFAULT ''
             );
             CREATE TABLE IF NOT EXISTS mailboxes (
                 account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -32,15 +33,19 @@ impl Store {
             );
             CREATE INDEX IF NOT EXISTS idx_messages_inbox ON messages(mailbox, date DESC);
         ")?;
-        let has_auth_type = conn
+        let columns = conn
             .prepare("PRAGMA table_info(accounts)")?
             .query_map([], |row| row.get::<_, String>(1))?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-            .iter()
-            .any(|name| name == "auth_type");
-        if !has_auth_type {
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if !columns.iter().any(|name| name == "auth_type") {
             conn.execute(
                 "ALTER TABLE accounts ADD COLUMN auth_type TEXT NOT NULL DEFAULT 'password'",
+                [],
+            )?;
+        }
+        if !columns.iter().any(|name| name == "login_username") {
+            conn.execute(
+                "ALTER TABLE accounts ADD COLUMN login_username TEXT NOT NULL DEFAULT ''",
                 [],
             )?;
         }
@@ -48,16 +53,16 @@ impl Store {
     }
 
     pub fn add_account(&self, account: &Account) -> rusqlite::Result<()> {
-        self.conn.execute("INSERT INTO accounts (id,email,name,host,port,encryption,enabled,status,last_sync,auth_type) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        self.conn.execute("INSERT INTO accounts (id,email,name,host,port,encryption,enabled,status,last_sync,auth_type,login_username) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
             params![account.id, account.email, account.name, account.host, account.port,
                 match account.encryption { Encryption::Tls => "tls", Encryption::Starttls => "starttls" },
                 account.enabled, account.status, account.last_sync,
-                match account.auth_type { AuthType::Password => "password", AuthType::Google => "google" }])?;
+                match account.auth_type { AuthType::Password => "password", AuthType::Google => "google" }, account.login_username])?;
         Ok(())
     }
 
     pub fn accounts(&self) -> rusqlite::Result<Vec<Account>> {
-        let mut stmt = self.conn.prepare("SELECT a.id,a.email,a.name,a.host,a.port,a.encryption,a.enabled,a.status,a.last_sync,a.auth_type,
+        let mut stmt = self.conn.prepare("SELECT a.id,a.email,a.name,a.host,a.port,a.encryption,a.enabled,a.status,a.last_sync,a.auth_type,a.login_username,
             (SELECT COUNT(*) FROM messages m WHERE m.account_id=a.id AND UPPER(m.mailbox)='INBOX' AND m.is_read=0)
             FROM accounts a ORDER BY a.name")?;
         let rows = stmt
@@ -65,6 +70,14 @@ impl Store {
                 Ok(Account {
                     id: r.get(0)?,
                     email: r.get(1)?,
+                    login_username: {
+                        let value: String = r.get(10)?;
+                        if value.is_empty() {
+                            r.get(1)?
+                        } else {
+                            value
+                        }
+                    },
                     name: r.get(2)?,
                     host: r.get(3)?,
                     port: r.get(4)?,
@@ -81,7 +94,7 @@ impl Store {
                     enabled: r.get(6)?,
                     status: r.get(7)?,
                     last_sync: r.get(8)?,
-                    unread: r.get(10)?,
+                    unread: r.get(11)?,
                 })
             })?
             .collect();
@@ -274,6 +287,7 @@ mod tests {
         db.add_account(&Account {
             id: "a".into(),
             email: "a@example.com".into(),
+            login_username: "a@example.com".into(),
             name: "A".into(),
             host: "h".into(),
             port: 993,

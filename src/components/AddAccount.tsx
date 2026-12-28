@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input } from '@fluentui/react-components';
 import { api, accountInputSchema } from '../lib/api';
-import { emailDomain, knownProvider, lookupProvider, type ProviderMatch } from '../lib/providers';
+import { emailDomain, knownProvider, lookupProvider, resolveLoginUsername, type ProviderMatch } from '../lib/providers';
 
 const displayName = (email: string) => email.split('@')[0].split('+')[0].replace(/[._-]+/g, ' ').trim() || email;
 
@@ -40,8 +40,10 @@ export function AddAccount({ open, close, added }: { open: boolean; close: () =>
       if (!settings) throw new Error('IMAP settings were not found for this email domain.');
       if (settings.unsupportedLogin) throw new Error('This provider requires a different IMAP login name, which MailSpace does not support yet.');
       if (settings.requiresOAuth) throw new Error('This provider requires OAuth2 sign-in, which MailSpace does not support yet.');
+      const loginUsername = resolveLoginUsername(settings.usernamePattern, login);
+      if (!loginUsername) throw new Error('The provider uses an unsupported IMAP login format.');
       const parsed = accountInputSchema.safeParse({
-        email: login, password, name: displayName(login),
+        email: login, loginUsername, password, name: displayName(login),
         host: settings.host, port: settings.port, encryption: settings.encryption,
       });
       if (!parsed.success) throw new Error('Enter a valid email address and password.');

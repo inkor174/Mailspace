@@ -57,6 +57,9 @@ impl MailService {
         let account = Account {
             id: uuid::Uuid::new_v4().to_string(),
             email: input.email.trim().to_string(),
+            login_username: input
+                .login_username
+                .unwrap_or_else(|| input.email.trim().to_string()),
             name: if input.name.trim().is_empty() {
                 input.email.clone()
             } else {
@@ -96,6 +99,7 @@ impl MailService {
         let account = Account {
             id: uuid::Uuid::new_v4().to_string(),
             name: email.split('@').next().unwrap_or(&email).to_string(),
+            login_username: email.clone(),
             email,
             host: "imap.gmail.com".into(),
             port: 993,
