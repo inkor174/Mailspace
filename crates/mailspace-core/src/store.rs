@@ -47,25 +47,27 @@ impl Store {
         let mut stmt = self.conn.prepare("SELECT a.id,a.email,a.name,a.host,a.port,a.encryption,a.enabled,a.status,a.last_sync,
             (SELECT COUNT(*) FROM messages m WHERE m.account_id=a.id AND UPPER(m.mailbox)='INBOX' AND m.is_read=0)
             FROM accounts a ORDER BY a.name")?;
-        stmt.query_map([], |r| {
-            Ok(Account {
-                id: r.get(0)?,
-                email: r.get(1)?,
-                name: r.get(2)?,
-                host: r.get(3)?,
-                port: r.get(4)?,
-                encryption: if r.get::<_, String>(5)? == "starttls" {
-                    Encryption::Starttls
-                } else {
-                    Encryption::Tls
-                },
-                enabled: r.get(6)?,
-                status: r.get(7)?,
-                last_sync: r.get(8)?,
-                unread: r.get(9)?,
-            })
-        })?
-        .collect()
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(Account {
+                    id: r.get(0)?,
+                    email: r.get(1)?,
+                    name: r.get(2)?,
+                    host: r.get(3)?,
+                    port: r.get(4)?,
+                    encryption: if r.get::<_, String>(5)? == "starttls" {
+                        Encryption::Starttls
+                    } else {
+                        Encryption::Tls
+                    },
+                    enabled: r.get(6)?,
+                    status: r.get(7)?,
+                    last_sync: r.get(8)?,
+                    unread: r.get(9)?,
+                })
+            })?
+            .collect();
+        rows
     }
 
     pub fn account(&self, id: &str) -> rusqlite::Result<Option<Account>> {
@@ -170,34 +172,36 @@ impl Store {
             AND (?2=0 OR m.is_read=0) AND (?3=0 OR m.has_attachments=1) AND (?4=0 OR m.flagged=1)
             AND (m.sender LIKE ?5 OR m.subject LIKE ?5 OR m.snippet LIKE ?5)
             ORDER BY m.date DESC,m.id DESC LIMIT ?6 OFFSET ?7")?;
-        stmt.query_map(
-            params![
-                filter.account_id,
-                filter.unread_only,
-                filter.attachments_only,
-                filter.flagged_only,
-                pattern,
-                filter.limit.unwrap_or(50).min(200),
-                filter.offset.unwrap_or(0)
-            ],
-            |r| {
-                Ok(MessageSummary {
-                    id: r.get(0)?,
-                    account_id: r.get(1)?,
-                    account_email: r.get(2)?,
-                    mailbox: r.get(3)?,
-                    uid: r.get(4)?,
-                    sender: r.get(5)?,
-                    subject: r.get(6)?,
-                    snippet: r.get(7)?,
-                    date: r.get(8)?,
-                    is_read: r.get(9)?,
-                    has_attachments: r.get(10)?,
-                    flagged: r.get(11)?,
-                })
-            },
-        )?
-        .collect()
+        let rows = stmt
+            .query_map(
+                params![
+                    filter.account_id,
+                    filter.unread_only,
+                    filter.attachments_only,
+                    filter.flagged_only,
+                    pattern,
+                    filter.limit.unwrap_or(50).min(200),
+                    filter.offset.unwrap_or(0)
+                ],
+                |r| {
+                    Ok(MessageSummary {
+                        id: r.get(0)?,
+                        account_id: r.get(1)?,
+                        account_email: r.get(2)?,
+                        mailbox: r.get(3)?,
+                        uid: r.get(4)?,
+                        sender: r.get(5)?,
+                        subject: r.get(6)?,
+                        snippet: r.get(7)?,
+                        date: r.get(8)?,
+                        is_read: r.get(9)?,
+                        has_attachments: r.get(10)?,
+                        flagged: r.get(11)?,
+                    })
+                },
+            )?
+            .collect();
+        rows
     }
 
     pub fn message(&self, id: i64) -> rusqlite::Result<Option<MessageSummary>> {
