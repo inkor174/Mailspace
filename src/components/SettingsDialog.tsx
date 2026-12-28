@@ -1,5 +1,6 @@
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Select, Switch } from '@fluentui/react-components';
 import { useUiStore } from '../lib/uiStore';
+import { ProviderSettings } from './ProviderSettings';
 
 export function SettingsDialog({ open, close }: { open: boolean; close: () => void }) {
   const dark = useUiStore(s => s.dark);
@@ -26,11 +27,12 @@ export function SettingsDialog({ open, close }: { open: boolean; close: () => vo
               <option value="50">50</option><option value="100">100</option><option value="250">250</option>
             </Select>
           </Field>
-          <p>IMAP settings are found from the built-in provider list and Thunderbird's provider database. Domains without compatible settings cannot be connected yet.</p>
+          <p>MailSpace finds IMAP settings automatically. You can review or enter a server in Advanced settings when adding an account.</p>
         </section>
         <section><h3>Security</h3>
-          <p>Passwords are saved in the Windows credential store. Remote images in HTML mail are blocked. OAuth2 sign-in is not supported yet.</p>
+          <p>Passwords and Google refresh tokens are saved in the Windows credential store. Remote images in HTML mail are blocked.</p>
         </section>
+        <ProviderSettings />
       </DialogContent>
       <DialogActions><Button appearance="primary" onClick={close}>Done</Button></DialogActions>
     </DialogBody></DialogSurface>

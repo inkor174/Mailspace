@@ -5,10 +5,12 @@ use serde::{Deserialize, Serialize};
 pub struct Account {
     pub id: String,
     pub email: String,
+    pub login_username: String,
     pub name: String,
     pub host: String,
     pub port: u16,
     pub encryption: Encryption,
+    pub auth_type: AuthType,
     pub enabled: bool,
     pub status: String,
     pub last_sync: Option<String>,
@@ -22,10 +24,19 @@ pub enum Encryption {
     Starttls,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AuthType {
+    Password,
+    Google,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewAccount {
     pub email: String,
+    #[serde(default)]
+    pub login_username: Option<String>,
     pub name: String,
     pub host: String,
     pub port: u16,

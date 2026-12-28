@@ -13,6 +13,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 mailspace-core = { path = "../crates/mailspace-core" }
-tokio = { version = "1", features = ["sync"] }
+tokio = { version = "1", features = ["sync", "net", "time", "io-util", "macros"] }
 serde = { version = "1", features = ["derive"] }
+url = "2"
+webbrowser = "1"
 

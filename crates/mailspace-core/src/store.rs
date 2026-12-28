@@ -1,4 +1,4 @@
-use crate::model::{Account, Encryption, MessageFilter, MessageSummary};
+use crate::model::{Account, AuthType, Encryption, MessageFilter, MessageSummary};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 
@@ -14,7 +14,8 @@ impl Store {
                 id TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL,
                 host TEXT NOT NULL, port INTEGER NOT NULL, encryption TEXT NOT NULL,
                 enabled INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'connected',
-                last_sync TEXT
+                last_sync TEXT, auth_type TEXT NOT NULL DEFAULT 'password',
+                login_username TEXT NOT NULL DEFAULT ''
             );
             CREATE TABLE IF NOT EXISTS mailboxes (
                 account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -32,19 +33,36 @@ impl Store {
             );
             CREATE INDEX IF NOT EXISTS idx_messages_inbox ON messages(mailbox, date DESC);
         ")?;
+        let columns = conn
+            .prepare("PRAGMA table_info(accounts)")?
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if !columns.iter().any(|name| name == "auth_type") {
+            conn.execute(
+                "ALTER TABLE accounts ADD COLUMN auth_type TEXT NOT NULL DEFAULT 'password'",
+                [],
+            )?;
+        }
+        if !columns.iter().any(|name| name == "login_username") {
+            conn.execute(
+                "ALTER TABLE accounts ADD COLUMN login_username TEXT NOT NULL DEFAULT ''",
+                [],
+            )?;
+        }
         Ok(Self { conn })
     }
 
     pub fn add_account(&self, account: &Account) -> rusqlite::Result<()> {
-        self.conn.execute("INSERT INTO accounts (id,email,name,host,port,encryption,enabled,status,last_sync) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        self.conn.execute("INSERT INTO accounts (id,email,name,host,port,encryption,enabled,status,last_sync,auth_type,login_username) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
             params![account.id, account.email, account.name, account.host, account.port,
                 match account.encryption { Encryption::Tls => "tls", Encryption::Starttls => "starttls" },
-                account.enabled, account.status, account.last_sync])?;
+                account.enabled, account.status, account.last_sync,
+                match account.auth_type { AuthType::Password => "password", AuthType::Google => "google" }, account.login_username])?;
         Ok(())
     }
 
     pub fn accounts(&self) -> rusqlite::Result<Vec<Account>> {
-        let mut stmt = self.conn.prepare("SELECT a.id,a.email,a.name,a.host,a.port,a.encryption,a.enabled,a.status,a.last_sync,
+        let mut stmt = self.conn.prepare("SELECT a.id,a.email,a.name,a.host,a.port,a.encryption,a.enabled,a.status,a.last_sync,a.auth_type,a.login_username,
             (SELECT COUNT(*) FROM messages m WHERE m.account_id=a.id AND UPPER(m.mailbox)='INBOX' AND m.is_read=0)
             FROM accounts a ORDER BY a.name")?;
         let rows = stmt
@@ -52,6 +70,14 @@ impl Store {
                 Ok(Account {
                     id: r.get(0)?,
                     email: r.get(1)?,
+                    login_username: {
+                        let value: String = r.get(10)?;
+                        if value.is_empty() {
+                            r.get(1)?
+                        } else {
+                            value
+                        }
+                    },
                     name: r.get(2)?,
                     host: r.get(3)?,
                     port: r.get(4)?,
@@ -60,10 +86,15 @@ impl Store {
                     } else {
                         Encryption::Tls
                     },
+                    auth_type: if r.get::<_, String>(9)? == "google" {
+                        AuthType::Google
+                    } else {
+                        AuthType::Password
+                    },
                     enabled: r.get(6)?,
                     status: r.get(7)?,
                     last_sync: r.get(8)?,
-                    unread: r.get(9)?,
+                    unread: r.get(11)?,
                 })
             })?
             .collect();
@@ -251,15 +282,30 @@ impl Store {
 mod tests {
     use super::*;
     #[test]
+    fn migrates_existing_password_accounts() {
+        let path = std::env::temp_dir().join(format!("mailspace-migration-{}.db", uuid::Uuid::new_v4()));
+        let legacy = Connection::open(&path).unwrap();
+        legacy.execute_batch("CREATE TABLE accounts (id TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, encryption TEXT NOT NULL, enabled INTEGER NOT NULL, status TEXT NOT NULL, last_sync TEXT); INSERT INTO accounts VALUES ('old', 'old@example.com', 'Old', 'imap.example.com', 993, 'tls', 1, 'connected', NULL);").unwrap();
+        drop(legacy);
+        let db = Store::open(&path).unwrap();
+        let account = db.account("old").unwrap().unwrap();
+        assert_eq!(account.auth_type, AuthType::Password);
+        assert_eq!(account.login_username, "old@example.com");
+        drop(db);
+        let _ = std::fs::remove_file(&path);
+    }
+    #[test]
     fn uidvalidity_change_removes_old_messages() {
         let mut db = Store::open(Path::new(":memory:")).unwrap();
         db.add_account(&Account {
             id: "a".into(),
             email: "a@example.com".into(),
+            login_username: "a@example.com".into(),
             name: "A".into(),
             host: "h".into(),
             port: 993,
             encryption: Encryption::Tls,
+            auth_type: AuthType::Password,
             enabled: true,
             status: "connected".into(),
             last_sync: None,

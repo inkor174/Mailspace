@@ -6,7 +6,7 @@ edition = "2021"
 [dependencies]
 async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
 futures-util = "0.3"
-tokio = { version = "1", features = ["net", "time", "rt"] }
+tokio = { version = "1", features = ["net", "time", "rt", "io-util", "sync"] }
 tokio-native-tls = "0.3"
 native-tls = "0.2"
 rusqlite = { version = "0.32", features = ["bundled"] }
@@ -16,4 +16,10 @@ serde = { version = "1", features = ["derive"] }
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 base64 = "0.22"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+serde_json = "1"
+sha2 = "0.10"
+url = "2"
+hickory-resolver = "0.24.4"
+roxmltree = "0.20"
 
