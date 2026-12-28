@@ -1,5 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#3279d5"/><stop offset="1" stop-color="#6949b8"/></linearGradient></defs>
-  <rect x="26" y="26" width="460" height="460" rx="115" fill="url(#g)"/>
-  <path d="M256 100 286 225 412 256 286 287 256 412 225 287 100 256 225 225Z" fill="#fff"/>
+  <defs>
+    <linearGradient id="tile" x1="72" y1="58" x2="438" y2="460" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3285F1"/>
+      <stop offset=".48" stop-color="#205DDF"/>
+      <stop offset="1" stop-color="#113CC1"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="256" y1="260" x2="256" y2="401" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E9F0FF"/>
+    </linearGradient>
+  </defs>
+  <rect x="24" y="24" width="464" height="464" rx="110" fill="url(#tile)"/>
+  <path d="M145 179h222c22 0 40 18 40 40v152c0 22-18 40-40 40H145c-22 0-40-18-40-40V219c0-22 18-40 40-40Z" fill="#E7EFFF"/>
+  <path d="m105 238 138 101-138 49V238Z" fill="#C3D4FA"/>
+  <path d="m407 238-138 101 138 49V238Z" fill="#C3D4FA"/>
+  <path d="M111 390 239 292c10-8 24-8 34 0l128 98c-7 13-19 21-34 21H145c-15 0-27-8-34-21Z" fill="url(#paper)"/>
+  <path d="M137 179h238c18 0 30 10 32 29l-151 112L105 208c2-19 14-29 32-29Z" fill="#FFFFFF"/>
+  <path d="M361 114c4 19 14 29 33 33-19 4-29 14-33 33-4-19-14-29-33-33 19-4 29-14 33-33Z" fill="#FFFFFF"/>
 </svg>

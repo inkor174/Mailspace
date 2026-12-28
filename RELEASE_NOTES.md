@@ -1,7 +1,9 @@
-# MailSpace 0.1.0 Preview 1
+# MailSpace 0.1.1 Preview
 
-Предварительная сборка настольного клиента для Windows x64. В релизе приложен установщик `MailSpace_0.1.0_x64-setup.exe`.
+Windows x64 desktop installer. The interface is in English and uses Jersey 15 throughout.
 
-Доступны ручное подключение IMAP по TLS/STARTTLS, несколько учётных записей, общий список входящих, ручная синхронизация, чтение сообщений, загрузка вложений и управление флагами прочтения/избранного.
+- Enter an email address to fill IMAP settings instantly for common providers. Other domains are looked up in Thunderbird's provider database; only the domain is sent.
+- Added Settings for appearance, navigation, reading pane, and messages per sync.
+- Updated the application icon and account setup layout.
 
-Сборка пока не проверена на реальных IMAP-серверах. OAuth2, фоновая синхронизация через IDLE и полноценная работа со всеми папками ещё не реализованы. Установщик не подписан цифровой подписью.
+MailSpace currently supports password or app-password IMAP sign-in. Providers that require OAuth2 or a different IMAP username may not connect. This preview has not been verified with live mail accounts. The installer is unsigned.

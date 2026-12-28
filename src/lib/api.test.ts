@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { accountInputSchema, providerSettings } from './api';
+import { emailDomain, lookupProvider } from './providers';
 
 describe('account configuration', () => {
   it('uses a known provider only for its exact domain', () => {
     expect(providerSettings('a@gmail.com')?.host).toBe('imap.gmail.com');
+    expect(providerSettings('a@inbox.ru')?.host).toBe('imap.mail.ru');
+    expect(providerSettings('a@ya.ru')?.host).toBe('imap.yandex.ru');
+    expect(providerSettings('a@outlook.com')?.host).toBe('outlook.office365.com');
     expect(providerSettings('a@gmail.com.evil.example')).toBeNull();
+    expect(emailDomain('a@bad domain.com')).toBeNull();
+  });
+  it('resolves built-in providers without a network request', async () => {
+    expect((await lookupProvider('a@icloud.com'))?.source).toBe('local');
   });
   it('rejects invalid ports and email addresses', () => {
     expect(accountInputSchema.safeParse({email:'bad',name:'A',host:'imap.example.com',port:0,encryption:'tls',password:'x'}).success).toBe(false);

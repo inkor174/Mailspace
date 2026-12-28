@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { z } from 'zod';
+export { providerSettings } from './providers';
 
 export const isDesktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -32,17 +33,6 @@ export const api = {
   reconnectAccount: (id: string, password: string) => desktop<void>('reconnect_account', { id, password }),
   setMessageFlag: (id: number, flag: 'seen' | 'flagged', enabled: boolean) => desktop<void>('set_message_flag', { id, flag, enabled }),
 };
-
-export function providerSettings(email: string): { host: string; port: number; encryption: 'tls' } | null {
-  const domain = email.split('@')[1]?.trim().toLowerCase();
-  const hosts: Record<string, string> = {
-    'gmail.com': 'imap.gmail.com', 'googlemail.com': 'imap.gmail.com',
-    'outlook.com': 'outlook.office365.com', 'hotmail.com': 'outlook.office365.com', 'live.com': 'outlook.office365.com',
-    'yahoo.com': 'imap.mail.yahoo.com', 'icloud.com': 'imap.mail.me.com', 'me.com': 'imap.mail.me.com',
-    'yandex.ru': 'imap.yandex.ru', 'ya.ru': 'imap.yandex.ru', 'mail.ru': 'imap.mail.ru',
-  };
-  return domain && hosts[domain] ? { host: hosts[domain], port: 993, encryption: 'tls' } : null;
-}
 
 export function downloadAttachment(filename: string, mimeType: string, encoded: string) {
   const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
