@@ -31,6 +31,60 @@ export function resolveLoginUsername(pattern: string, email: string): string | n
 }
 
 const validHost = (host: string) => /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host);
+const CUSTOM_KEY = 'mailspace-custom-providers-v1';
+const CACHE_KEY = 'mailspace-discovery-cache-v1';
+type Cached = { value: ProviderMatch | null; expires: number };
+
+function readStorage<T>(key: string, fallback: T): T {
+  try { return typeof localStorage === 'undefined' ? fallback : JSON.parse(localStorage.getItem(key) || 'null') || fallback; }
+  catch { return fallback; }
+}
+function writeStorage(key: string, value: unknown) {
+  try { if (typeof localStorage !== 'undefined') localStorage.setItem(key, JSON.stringify(value)); }
+  catch { /* Mail setup still works without persistent cache. */ }
+}
+function validMatch(value: ProviderMatch | null): value is ProviderMatch {
+  return !!value && validHost(value.host) && Number.isInteger(value.port) && value.port > 0 && value.port <= 65535
+    && ['tls', 'starttls'].includes(value.encryption) && typeof value.usernamePattern === 'string'
+    && Array.isArray(value.authMethods);
+}
+export function customProviders(): Record<string, ProviderMatch> {
+  const values = readStorage<Record<string, ProviderMatch>>(CUSTOM_KEY, {});
+  return Object.fromEntries(Object.entries(values).filter(([domain, value]) => validHost(domain) && validMatch(value))
+    .map(([domain, value]) => [domain, {
+      name: String(value.name || domain), host: value.host, port: value.port, encryption: value.encryption,
+      usernamePattern: value.usernamePattern, authMethods: ['password-cleartext'], source: 'custom', requiresConfirmation: true,
+    }]));
+}
+export function saveCustomProvider(domain: string, config: ProviderMatch) {
+  domain = domain.trim().toLowerCase();
+  if (!validHost(domain) || !validMatch(config)) throw new Error('Enter a valid domain, IMAP host, and port.');
+  const values = customProviders();
+  values[domain] = { name: config.name || domain, host: config.host, port: config.port, encryption: config.encryption,
+    usernamePattern: config.usernamePattern, authMethods: ['password-cleartext'], source: 'custom', requiresConfirmation: true };
+  writeStorage(CUSTOM_KEY, values);
+}
+export function deleteCustomProvider(domain: string) {
+  const values = customProviders();
+  delete values[domain.toLowerCase()];
+  writeStorage(CUSTOM_KEY, values);
+}
+function cached(domain: string): Cached | null {
+  const entry = readStorage<Record<string, Cached>>(CACHE_KEY, {})[domain];
+  return entry && entry.expires > Date.now() && (!entry.value || validMatch(entry.value)) ? entry : null;
+}
+function remember(domain: string, value: ProviderMatch | null) {
+  const entries = readStorage<Record<string, Cached>>(CACHE_KEY, {});
+  entries[domain] = { value, expires: Date.now() + (value ? 24 * 3600_000 : 10 * 60_000) };
+  writeStorage(CACHE_KEY, Object.fromEntries(Object.entries(entries).filter(([, entry]) => entry.expires > Date.now())));
+}
+export async function clearProviderCache() {
+  try { localStorage.removeItem(CACHE_KEY); } catch { /* Ignore unavailable storage. */ }
+  if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('clear_discovery_cache');
+  }
+}
 
 const groups: Array<[string, string, string[]]> = [
   ['Google', 'imap.gmail.com', ['gmail.com', 'googlemail.com']],
@@ -64,6 +118,10 @@ export function emailDomain(email: string): string | null {
 export function knownProvider(email: string): ProviderMatch | null {
   const domain = emailDomain(email);
   if (!domain) return null;
+  const custom = customProviders()[domain];
+  if (custom) return custom;
+  const stored = cached(domain);
+  if (stored?.value) return stored.value;
   const curated = known.get(domain);
   if (curated) return curated;
   const provider = snapshotByDomain.get(domain);
@@ -88,9 +146,7 @@ export function providerSettings(email: string): ImapSettings | null {
   return match ? { host: match.host, port: match.port, encryption: match.encryption } : null;
 }
 
-export async function lookupProvider(email: string, signal?: AbortSignal): Promise<ProviderMatch | null> {
-  const local = knownProvider(email);
-  if (local) return local;
+async function fetchProvider(email: string, signal?: AbortSignal): Promise<ProviderMatch | null> {
   const domain = emailDomain(email);
   if (!domain) return null;
   if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
@@ -113,7 +169,7 @@ export async function lookupProvider(email: string, signal?: AbortSignal): Promi
   if (document.querySelector('parsererror')) return null;
   const servers = Array.from(document.querySelectorAll('incomingServer[type="imap"]'));
   const candidates = servers.map(server => {
-    const host = server.querySelector('hostname')?.textContent?.trim().toLowerCase() ?? '';
+    const host = (server.querySelector('hostname')?.textContent?.trim().toLowerCase() ?? '').replaceAll('%emaildomain%', domain);
     const port = Number(server.querySelector('port')?.textContent?.trim());
     const socketType = server.querySelector('socketType')?.textContent?.trim().toUpperCase();
     const encryption: ImapSettings['encryption'] | null = socketType === 'SSL' ? 'tls' : socketType === 'STARTTLS' ? 'starttls' : null;
@@ -131,4 +187,33 @@ export async function lookupProvider(email: string, signal?: AbortSignal): Promi
     ?? candidates.find(item => !item.unsupportedLogin)
     ?? candidates[0]
     ?? null;
+}
+
+const pending = new Map<string, Promise<ProviderMatch | null>>();
+export async function lookupProvider(email: string, signal?: AbortSignal): Promise<ProviderMatch | null> {
+  if (signal?.aborted) throw new DOMException('Discovery cancelled', 'AbortError');
+  const local = knownProvider(email);
+  if (local) return local;
+  const domain = emailDomain(email);
+  if (!domain) return null;
+  const stored = cached(domain);
+  if (stored) return stored.value;
+  let task = pending.get(domain);
+  if (!task) {
+    task = fetchProvider(email).then(result => { remember(domain, result); return result; });
+    pending.set(domain, task);
+    void task.finally(() => pending.delete(domain)).catch(() => undefined);
+  }
+  const result = await task;
+  if (signal?.aborted) throw new DOMException('Discovery cancelled', 'AbortError');
+  return result;
+}
+
+export async function refreshProvider(email: string): Promise<ProviderMatch | null> {
+  const domain = emailDomain(email);
+  if (!domain) throw new Error('Enter a valid email address.');
+  await clearProviderCache();
+  const result = await fetchProvider(email);
+  remember(domain, result);
+  return result;
 }

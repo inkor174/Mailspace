@@ -28,20 +28,36 @@ fn safe_filename(name: &str, index: usize) -> String {
 async fn client(
     account: &Account,
 ) -> Result<Client<tokio_native_tls::TlsStream<TcpStream>>, String> {
-    let tcp = tokio::time::timeout(
-        std::time::Duration::from_secs(15),
-        TcpStream::connect((account.host.as_str(), account.port)),
-    )
-    .await
-    .map_err(network_error)?
-    .map_err(network_error)?;
+    let addresses = crate::discovery::public_addresses(&account.host, account.port).await;
+    if addresses.is_empty() {
+        return Err("The IMAP server has no public address or could not be resolved.".into());
+    }
+    let mut connected = None;
+    for address in addresses {
+        if let Ok(Ok(stream)) = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            TcpStream::connect(address),
+        )
+        .await
+        {
+            connected = Some(stream);
+            break;
+        }
+    }
+    let tcp = connected.ok_or("The IMAP server is unavailable or timed out.")?;
     let tls = TlsConnector::from(native_tls::TlsConnector::new().map_err(network_error)?);
     match account.encryption {
         Encryption::Tls => {
-            let stream = tls
-                .connect(&account.host, tcp)
-                .await
-                .map_err(network_error)?;
+            let stream = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                tls.connect(&account.host, tcp),
+            )
+            .await
+            .map_err(|_| "TLS handshake timed out.".to_string())?
+            .map_err(|_| {
+                "TLS certificate or handshake failed. Check the server name and certificate."
+                    .to_string()
+            })?;
             let mut client = Client::new(stream);
             client
                 .read_response()
@@ -61,10 +77,16 @@ async fn client(
                 .run_command_and_check_ok("STARTTLS", None)
                 .await
                 .map_err(network_error)?;
-            let stream = tls
-                .connect(&account.host, plain.into_inner())
-                .await
-                .map_err(network_error)?;
+            let stream = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                tls.connect(&account.host, plain.into_inner()),
+            )
+            .await
+            .map_err(|_| "TLS handshake timed out.".to_string())?
+            .map_err(|_| {
+                "TLS certificate or handshake failed. Check the server name and certificate."
+                    .to_string()
+            })?;
             Ok(Client::new(stream))
         }
     }

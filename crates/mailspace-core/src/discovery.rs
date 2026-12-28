@@ -132,7 +132,7 @@ fn public_ip(ip: IpAddr) -> bool {
     }
 }
 
-async fn public_addresses(host: &str, port: u16) -> Vec<SocketAddr> {
+pub(crate) async fn public_addresses(host: &str, port: u16) -> Vec<SocketAddr> {
     if !valid_domain(host) {
         return Vec::new();
     }
