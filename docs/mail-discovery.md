@@ -16,5 +16,5 @@ Discovery does not prove that an account permits IMAP or that its password is va
 
 - Provider data cannot cover every domain. Some providers disable IMAP or require an unavailable authentication method.
 - The bundled snapshot is updated with a new app build; runtime refresh updates cached configurations for encountered domains, not the bundled file.
-- Cancellation currently stops stale results from changing the add-account dialog; an already started desktop network lookup may run until its timeout.
+- Changing the address cancels the previous desktop discovery request. Individual connection and synchronization operations have their own network timeouts but are not yet user-cancellable.
 - Live sign-in has not been verified against a real mailbox in automated tests. No user credentials are included in tests.

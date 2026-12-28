@@ -4,14 +4,15 @@ use mailspace_core::{
     model::{Account, MessageDetail, MessageFilter, MessageSummary, NewAccount},
     MailService,
 };
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 use tauri::Manager;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
+    sync::{oneshot, Mutex},
 };
 use url::Url;
-struct AppState(MailService, MailServerDiscovery);
+struct AppState(MailService, MailServerDiscovery, Mutex<HashMap<String, oneshot::Sender<()>>>);
 
 #[tauri::command]
 fn google_oauth_available() -> bool {
@@ -22,6 +23,7 @@ fn google_oauth_available() -> bool {
 #[tauri::command]
 async fn discover_provider(
     email: String,
+    request_id: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<Option<DiscoveryResult>, String> {
     let domain = email
@@ -29,7 +31,25 @@ async fn discover_provider(
         .rsplit_once('@')
         .map(|(_, domain)| domain.to_ascii_lowercase())
         .ok_or("Enter a valid email address.")?;
-    state.1.discover(&domain).await
+    if let Some(id) = request_id {
+        let (sender, receiver) = oneshot::channel();
+        state.2.lock().await.insert(id.clone(), sender);
+        let result = tokio::select! {
+            result = state.1.discover(&domain) => result,
+            _ = receiver => Err("Discovery cancelled.".into()),
+        };
+        state.2.lock().await.remove(&id);
+        result
+    } else {
+        state.1.discover(&domain).await
+    }
+}
+
+#[tauri::command]
+async fn cancel_discovery(request_id: String, state: tauri::State<'_, AppState>) {
+    if let Some(sender) = state.2.lock().await.remove(&request_id) {
+        let _ = sender.send(());
+    }
 }
 
 #[tauri::command]
@@ -191,7 +211,7 @@ pub fn run() {
             std::fs::create_dir_all(&path)?;
             let service =
                 MailService::open(&path.join("mailspace.db")).map_err(std::io::Error::other)?;
-            app.manage(AppState(service, MailServerDiscovery::default()));
+            app.manage(AppState(service, MailServerDiscovery::default(), Mutex::new(HashMap::new())));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -199,6 +219,7 @@ pub fn run() {
             messages,
             add_account,
             discover_provider,
+            cancel_discovery,
             clear_discovery_cache,
             google_oauth_available,
             add_google_account,

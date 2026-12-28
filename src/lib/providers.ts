@@ -83,6 +83,7 @@ export async function clearProviderCache() {
   try { localStorage.removeItem(CACHE_KEY); } catch { /* Ignore unavailable storage. */ }
   if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
     const { invoke } = await import('@tauri-apps/api/core');
+    if (signal?.aborted) throw new DOMException('Discovery cancelled', 'AbortError');
     await invoke('clear_discovery_cache');
   }
 }
@@ -152,10 +153,18 @@ async function fetchProvider(email: string, signal?: AbortSignal): Promise<Provi
   if (!domain) return null;
   if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
     const { invoke } = await import('@tauri-apps/api/core');
-    const result = await invoke<{
+    const requestId = crypto.randomUUID();
+    const onAbort = () => { void invoke('cancel_discovery', { requestId }).catch(() => undefined); };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    let result;
+    try { result = await invoke<{
       name: string; host: string; port: number; encryption: 'tls' | 'starttls';
       usernamePattern: string; authMethods: string[]; source: string; requiresConfirmation: boolean;
-    } | null>('discover_provider', { email });
+    } | null>('discover_provider', { email, requestId }); }
+    catch (error) {
+      if (signal?.aborted) throw new DOMException('Discovery cancelled', 'AbortError');
+      throw error;
+    } finally { signal?.removeEventListener('abort', onAbort); }
     if (signal?.aborted) throw new DOMException('Discovery cancelled', 'AbortError');
     return result ? {
       ...result, requiresOAuth: !['gmail.com', 'googlemail.com'].includes(domain) && result.authMethods.length > 0 && result.authMethods.every(method => method === 'oauth2'),
@@ -190,7 +199,6 @@ async function fetchProvider(email: string, signal?: AbortSignal): Promise<Provi
     ?? null;
 }
 
-const pending = new Map<string, Promise<ProviderMatch | null>>();
 export async function lookupProvider(email: string, signal?: AbortSignal): Promise<ProviderMatch | null> {
   if (signal?.aborted) throw new DOMException('Discovery cancelled', 'AbortError');
   const local = knownProvider(email);
@@ -199,13 +207,8 @@ export async function lookupProvider(email: string, signal?: AbortSignal): Promi
   if (!domain) return null;
   const stored = cached(domain);
   if (stored) return stored.value;
-  let task = pending.get(domain);
-  if (!task) {
-    task = fetchProvider(email).then(result => { remember(domain, result); return result; });
-    pending.set(domain, task);
-    void task.finally(() => pending.delete(domain)).catch(() => undefined);
-  }
-  const result = await task;
+  const result = await fetchProvider(email, signal);
+  if (!signal?.aborted) remember(domain, result);
   if (signal?.aborted) throw new DOMException('Discovery cancelled', 'AbortError');
   return result;
 }
