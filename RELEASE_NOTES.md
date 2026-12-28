@@ -1,8 +1,8 @@
-# MailSpace 0.1.1 Preview
+# MailSpace 0.1.2 Preview
 
 Windows x64 desktop installer. The interface is in English and uses Jersey 15 throughout.
 
-- Enter an email address to fill IMAP settings instantly for common providers. Other domains are looked up in Thunderbird's provider database; only the domain is sent.
+- Account setup now asks only for an email login and password. MailSpace chooses the IMAP settings and account display name automatically. Common providers are built in; other domains are looked up in Thunderbird's provider database, sending only the domain.
 - Added Settings for appearance, navigation, reading pane, and messages per sync.
 - Updated the application icon and account setup layout.
 

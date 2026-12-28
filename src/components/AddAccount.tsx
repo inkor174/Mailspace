@@ -1,80 +1,71 @@
 import { useEffect, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, Select } from '@fluentui/react-components';
-import { api, accountInputSchema, type AccountInput } from '../lib/api';
+import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input } from '@fluentui/react-components';
+import { api, accountInputSchema } from '../lib/api';
 import { emailDomain, knownProvider, lookupProvider, type ProviderMatch } from '../lib/providers';
 
-const empty: AccountInput = { email: '', name: '', host: '', port: 993, encryption: 'tls', password: '' };
-const serverFields = ({ host, port, encryption }: ProviderMatch) => ({ host, port, encryption });
+const displayName = (email: string) => email.split('@')[0].split('+')[0].replace(/[._-]+/g, ' ').trim() || email;
 
 export function AddAccount({ open, close, added }: { open: boolean; close: () => void; added: (id: string) => void }) {
-  const [value, setValue] = useState<AccountInput>(empty);
-  const [manual, setManual] = useState(false);
-  const [provider, setProvider] = useState<ProviderMatch | null>(null);
-  const [discovery, setDiscovery] = useState<'idle' | 'looking' | 'found' | 'missing'>('idle');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [detected, setDetected] = useState<{ email: string; settings: ProviderMatch } | null>(null);
   const [error, setError] = useState('');
-  const reset = () => { setValue(empty); setManual(false); setProvider(null); setDiscovery('idle'); setError(''); close(); };
+  const reset = () => { setEmail(''); setPassword(''); setDetected(null); setError(''); close(); };
+
+  useEffect(() => {
+    if (!open || !emailDomain(email) || knownProvider(email)) return;
+    const controller = new AbortController();
+    const currentEmail = email;
+    const timer = window.setTimeout(async () => {
+      try {
+        const settings = await lookupProvider(currentEmail, controller.signal);
+        if (!controller.signal.aborted && settings) setDetected({ email: currentEmail, settings });
+      } catch { /* The Connect action will retry and report lookup failures. */ }
+    }, 350);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [open, email]);
+
   const mutation = useMutation({
-    mutationFn: api.addAccount,
+    mutationFn: async () => {
+      const login = email.trim();
+      if (!emailDomain(login)) throw new Error('Enter a valid email address.');
+      if (!password) throw new Error('Enter your password or app password.');
+      let settings = knownProvider(login) ?? (detected?.email === login ? detected.settings : null);
+      if (!settings) {
+        try { settings = await lookupProvider(login); }
+        catch { throw new Error('Could not look up IMAP settings. Check your connection and try again.'); }
+      }
+      if (!settings) throw new Error('IMAP settings were not found for this email domain.');
+      if (settings.unsupportedLogin) throw new Error('This provider requires a different IMAP login name, which MailSpace does not support yet.');
+      if (settings.requiresOAuth) throw new Error('This provider requires OAuth2 sign-in, which MailSpace does not support yet.');
+      const parsed = accountInputSchema.safeParse({
+        email: login, password, name: displayName(login),
+        host: settings.host, port: settings.port, encryption: settings.encryption,
+      });
+      if (!parsed.success) throw new Error('Enter a valid email address and password.');
+      return api.addAccount(parsed.data);
+    },
     onSuccess: account => { reset(); added(account.id); },
     onError: e => setError(e instanceof Error ? e.message : String(e)),
   });
-  const update = (patch: Partial<AccountInput>) => setValue(current => ({ ...current, ...patch }));
 
-  const emailChanged = (email: string) => {
-    const match = knownProvider(email);
-    setValue(current => ({ ...current, email, ...(!manual ? match ? serverFields(match) : { host: '', port: 993, encryption: 'tls' as const } : {}) }));
-    setProvider(match);
-    setDiscovery(match ? 'found' : emailDomain(email) ? manual ? 'missing' : 'looking' : 'idle');
-  };
-
-  useEffect(() => {
-    if (!open || manual || !emailDomain(value.email) || knownProvider(value.email)) return;
-    const controller = new AbortController();
-    const email = value.email;
-    const timer = window.setTimeout(async () => {
-      try {
-        const match = await lookupProvider(email, controller.signal);
-        if (controller.signal.aborted) return;
-        setProvider(match);
-        setDiscovery(match ? 'found' : 'missing');
-        if (match && !match.unsupportedLogin) setValue(current => current.email === email ? { ...current, ...serverFields(match) } : current);
-      } catch {
-        if (!controller.signal.aborted) setDiscovery('missing');
-      }
-    }, 350);
-    return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [open, manual, value.email]);
-
-  const submit = () => {
-    const parsed = accountInputSchema.safeParse(value);
-    if (!parsed.success) { setError('Check the email, name, IMAP server, port, and password.'); return; }
+  const changeEmail = (next: string) => {
+    setEmail(next);
+    setDetected(null);
     setError('');
-    mutation.mutate(parsed.data);
   };
 
   return <Dialog open={open} onOpenChange={(_, data) => { if (!data.open) reset(); }}>
     <DialogSurface className="account-dialog"><DialogBody>
       <DialogTitle>Add an account</DialogTitle>
       <DialogContent className="form-grid">
-        <p className="muted">Enter an email address to fill in known IMAP settings instantly. For other domains, only the domain is sent to Thunderbird's provider database. Your password stays in the system credential store.</p>
-        <Field label="Email address" required><Input value={value.email} onChange={(_, d) => emailChanged(d.value)} type="email" autoComplete="email" placeholder="name@example.com" /></Field>
-        {discovery !== 'idle' && <div className={`provider-status ${discovery}`} role="status">
-          {manual ? 'Using manual server settings.' : discovery === 'looking' ? 'Looking up IMAP settings…' : discovery === 'missing' ? 'No settings found. Enter the server manually.' : `Found: ${provider?.name} · ${provider?.source === 'local' ? 'built-in database' : 'Thunderbird database'}`}
-          {manual && <Button size="small" appearance="subtle" onClick={() => { setManual(false); const match = knownProvider(value.email); if (match) { setProvider(match); update(serverFields(match)); } }}>Detect again</Button>}
-        </div>}
-        {provider?.requiresOAuth && <p className="provider-warning">This provider may require OAuth2. This MailSpace preview supports a password or app password only.</p>}
-        {provider?.unsupportedLogin && <p className="provider-warning">This provider needs a different IMAP login name, which this preview does not support yet.</p>}
-        <Field label="Account display name" required><Input value={value.name} onChange={(_, d) => update({ name: d.value })} placeholder="For example, Personal" /></Field>
-        <Field label="Password or app password" required><Input value={value.password} onChange={(_, d) => update({ password: d.value })} type="password" autoComplete="new-password" /></Field>
-        <div className="form-row">
-          <Field label="IMAP server" required><Input value={value.host} onChange={(_, d) => { setManual(true); update({ host: d.value }); }} placeholder="imap.example.com" /></Field>
-          <Field label="Port" required><Input type="number" value={String(value.port)} onChange={(_, d) => { setManual(true); update({ port: Number(d.value) }); }} /></Field>
-        </div>
-        <Field label="Connection security"><Select value={value.encryption} onChange={e => { setManual(true); update({ encryption: e.target.value as AccountInput['encryption'] }); }}><option value="tls">SSL/TLS</option><option value="starttls">STARTTLS</option></Select></Field>
+        <p className="muted">Enter your email and password. MailSpace detects the IMAP settings automatically.</p>
+        <Field label="Email address" required><Input value={email} onChange={(_, data) => changeEmail(data.value)} type="email" autoComplete="email" placeholder="name@example.com" /></Field>
+        <Field label="Password or app password" required><Input value={password} onChange={(_, data) => { setPassword(data.value); setError(''); }} type="password" autoComplete="new-password" /></Field>
         {error && <p className="error" role="alert">{error}</p>}
       </DialogContent>
-      <DialogActions><Button onClick={reset}>Cancel</Button><Button appearance="primary" disabled={mutation.isPending || !!provider?.unsupportedLogin} onClick={submit}>{mutation.isPending ? 'Checking connection…' : 'Connect account'}</Button></DialogActions>
+      <DialogActions><Button onClick={reset}>Cancel</Button><Button appearance="primary" disabled={mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? 'Connecting…' : 'Connect account'}</Button></DialogActions>
     </DialogBody></DialogSurface>
   </Dialog>;
 }
