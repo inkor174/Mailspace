@@ -46,10 +46,11 @@ async fn discover_provider(
 }
 
 #[tauri::command]
-async fn cancel_discovery(request_id: String, state: tauri::State<'_, AppState>) {
+async fn cancel_discovery(request_id: String, state: tauri::State<'_, AppState>) -> Result<(), String> {
     if let Some(sender) = state.2.lock().await.remove(&request_id) {
         let _ = sender.send(());
     }
+    Ok(())
 }
 
 #[tauri::command]
