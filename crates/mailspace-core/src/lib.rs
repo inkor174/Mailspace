@@ -1,3 +1,4 @@
+pub mod discovery;
 pub mod google;
 pub mod imap;
 pub mod model;

@@ -1,4 +1,5 @@
 use mailspace_core::{
+    discovery::{DiscoveryResult, MailServerDiscovery},
     google::{self, GoogleCredential},
     model::{Account, MessageDetail, MessageFilter, MessageSummary, NewAccount},
     MailService,
@@ -10,7 +11,26 @@ use tokio::{
     net::TcpListener,
 };
 use url::Url;
-struct AppState(MailService);
+struct AppState(MailService, MailServerDiscovery);
+
+#[tauri::command]
+async fn discover_provider(
+    email: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<Option<DiscoveryResult>, String> {
+    let domain = email
+        .trim()
+        .rsplit_once('@')
+        .map(|(_, domain)| domain.to_ascii_lowercase())
+        .ok_or("Enter a valid email address.")?;
+    state.1.discover(&domain).await
+}
+
+#[tauri::command]
+async fn clear_discovery_cache(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.1.clear_cache().await;
+    Ok(())
+}
 
 async fn google_authorization() -> Result<(String, String, GoogleCredential), String> {
     let client_id = option_env!("MAILSPACE_GOOGLE_CLIENT_ID")
@@ -165,13 +185,15 @@ pub fn run() {
             std::fs::create_dir_all(&path)?;
             let service =
                 MailService::open(&path.join("mailspace.db")).map_err(std::io::Error::other)?;
-            app.manage(AppState(service));
+            app.manage(AppState(service, MailServerDiscovery::default()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             accounts,
             messages,
             add_account,
+            discover_provider,
+            clear_discovery_cache,
             add_google_account,
             reconnect_google_account,
             sync_account,

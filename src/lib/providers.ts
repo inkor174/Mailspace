@@ -3,11 +3,12 @@ import snapshot from './ispdb-snapshot.json';
 export type ImapSettings = { host: string; port: number; encryption: 'tls' | 'starttls' };
 export type ProviderMatch = ImapSettings & {
   name: string;
-  source: 'local' | 'ispdb-local' | 'thunderbird';
+  source: string;
   usernamePattern: string;
   authMethods: string[];
   requiresOAuth?: boolean;
   unsupportedLogin?: boolean;
+  requiresConfirmation?: boolean;
 };
 
 type SnapshotServer = { host: string; port: number; encryption: 'tls' | 'starttls'; username: string; authentication: string[] };
@@ -92,6 +93,18 @@ export async function lookupProvider(email: string, signal?: AbortSignal): Promi
   if (local) return local;
   const domain = emailDomain(email);
   if (!domain) return null;
+  if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const result = await invoke<{
+      name: string; host: string; port: number; encryption: 'tls' | 'starttls';
+      usernamePattern: string; authMethods: string[]; source: string; requiresConfirmation: boolean;
+    } | null>('discover_provider', { email });
+    if (signal?.aborted) throw new DOMException('Discovery cancelled', 'AbortError');
+    return result ? {
+      ...result, requiresOAuth: result.authMethods.length > 0 && result.authMethods.every(method => method === 'oauth2'),
+      unsupportedLogin: !resolveLoginUsername(result.usernamePattern, email),
+    } : null;
+  }
   const response = await fetch(`https://autoconfig.thunderbird.net/v1.1/${encodeURIComponent(domain)}`, {
     signal, credentials: 'omit', headers: { Accept: 'application/xml, text/xml' },
   });
