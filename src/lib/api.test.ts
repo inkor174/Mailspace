@@ -8,6 +8,9 @@ describe('account configuration', () => {
     expect(providerSettings('a@inbox.ru')?.host).toBe('imap.mail.ru');
     expect(providerSettings('a@ya.ru')?.host).toBe('imap.yandex.ru');
     expect(providerSettings('a@outlook.com')?.host).toBe('outlook.office365.com');
+    for (const domain of ['durovmail.com', 'firstmailprime.com', 'fmze.net', 'otpzmail.com']) {
+      expect(providerSettings(`a@${domain}`)).toEqual({ host: 'imap.firstmail.ltd', port: 993, encryption: 'tls' });
+    }
     expect(providerSettings('a@gmail.com.evil.example')).toBeNull();
     expect(emailDomain('a@bad domain.com')).toBeNull();
   });

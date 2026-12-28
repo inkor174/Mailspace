@@ -11,6 +11,7 @@ export function AddAccount({ open, close, added }: { open: boolean; close: () =>
   const [password, setPassword] = useState('');
   const [detected, setDetected] = useState<{ email: string; settings: ProviderMatch } | null>(null);
   const [error, setError] = useState('');
+  const isGmail = ['gmail.com', 'googlemail.com'].includes(emailDomain(email) ?? '');
   const reset = () => { setEmail(''); setPassword(''); setDetected(null); setError(''); close(); };
 
   useEffect(() => {
@@ -47,7 +48,12 @@ export function AddAccount({ open, close, added }: { open: boolean; close: () =>
       return api.addAccount(parsed.data);
     },
     onSuccess: account => { reset(); added(account.id); },
-    onError: e => setError(e instanceof Error ? e.message : String(e)),
+    onError: e => {
+      const message = e instanceof Error ? e.message : String(e);
+      setError(isGmail && message.startsWith('Authentication failed')
+        ? 'Gmail rejected the sign-in. Use a Google app password if your account supports one; your usual Google password will not work here.'
+        : message);
+    },
   });
 
   const changeEmail = (next: string) => {
@@ -63,6 +69,7 @@ export function AddAccount({ open, close, added }: { open: boolean; close: () =>
         <p className="muted">Enter your email and password. MailSpace detects the IMAP settings automatically.</p>
         <Field label="Email address" required><Input value={email} onChange={(_, data) => changeEmail(data.value)} type="email" autoComplete="email" placeholder="name@example.com" /></Field>
         <Field label="Password or app password" required><Input value={password} onChange={(_, data) => { setPassword(data.value); setError(''); }} type="password" autoComplete="new-password" /></Field>
+        {isGmail && <p className="muted">Gmail needs a Google app password with 2-Step Verification. MailSpace does not support Sign in with Google yet.</p>}
         {error && <p className="error" role="alert">{error}</p>}
       </DialogContent>
       <DialogActions><Button onClick={reset}>Cancel</Button><Button appearance="primary" disabled={mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? 'Connecting…' : 'Connect account'}</Button></DialogActions>

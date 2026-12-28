@@ -18,6 +18,7 @@ const groups: Array<[string, string, string[]]> = [
   ['GMX', 'imap.gmx.net', ['gmx.com', 'gmx.net', 'gmx.de', 'gmx.at', 'gmx.ch']],
   ['WEB.DE', 'imap.web.de', ['web.de']],
   ['Fastmail', 'imap.fastmail.com', ['fastmail.com', 'fastmail.fm']],
+  ['Firstmail', 'imap.firstmail.ltd', ['durovmail.com', 'firstmailprime.com', 'fmze.net', 'otpzmail.com']],
 ];
 
 const known = new Map<string, ProviderMatch>();
