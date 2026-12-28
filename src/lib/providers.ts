@@ -30,7 +30,8 @@ export function resolveLoginUsername(pattern: string, email: string): string | n
   return resolved && !resolved.includes('%') && !/[\r\n\x00-\x1f]/.test(resolved) ? resolved : null;
 }
 
-const validHost = (host: string) => /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host);
+const validHost = (host: string) => host.length <= 253 && host.includes('.') && host.split('.').every(label =>
+  label.length > 0 && label.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label));
 const CUSTOM_KEY = 'mailspace-custom-providers-v1';
 const CACHE_KEY = 'mailspace-discovery-cache-v1';
 const UPDATE_KEY = 'mailspace-provider-update-v1';
@@ -83,7 +84,6 @@ export async function clearProviderCache() {
   try { localStorage.removeItem(CACHE_KEY); } catch { /* Ignore unavailable storage. */ }
   if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
     const { invoke } = await import('@tauri-apps/api/core');
-    if (signal?.aborted) throw new DOMException('Discovery cancelled', 'AbortError');
     await invoke('clear_discovery_cache');
   }
 }
@@ -153,6 +153,7 @@ async function fetchProvider(email: string, signal?: AbortSignal): Promise<Provi
   if (!domain) return null;
   if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
     const { invoke } = await import('@tauri-apps/api/core');
+    if (signal?.aborted) throw new DOMException('Discovery cancelled', 'AbortError');
     const requestId = crypto.randomUUID();
     const onAbort = () => { void invoke('cancel_discovery', { requestId }).catch(() => undefined); };
     signal?.addEventListener('abort', onAbort, { once: true });
@@ -227,18 +228,22 @@ export async function updateProviderInBackground(email: string): Promise<void> {
   if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return;
   const domain = emailDomain(email);
   if (!domain || updating.has(domain) || customProviders()[domain]) return;
-  const timestamps = readStorage<Record<string, number>>(UPDATE_KEY, {});
-  if ((timestamps[domain] ?? 0) > Date.now()) return;
+  type UpdateState = { next: number; failures: number };
+  const updates = readStorage<Record<string, UpdateState | number>>(UPDATE_KEY, {});
+  const previous = updates[domain];
+  const last = typeof previous === 'number' ? { next: previous, failures: 0 } : previous;
+  if ((last?.next ?? 0) > Date.now()) return;
   updating.add(domain);
-  let nextCheck = Date.now() + 15 * 60_000;
+  let success = false;
   try {
     const result = await fetchProvider(email);
-    if (result) remember(domain, result);
-    nextCheck = Date.now() + (result ? 24 * 3600_000 : 15 * 60_000);
+    if (result) { remember(domain, result); success = true; }
   } catch {
     // Keep the bundled configuration and retry on the next launch.
   } finally {
-    writeStorage(UPDATE_KEY, { ...readStorage<Record<string, number>>(UPDATE_KEY, {}), [domain]: nextCheck });
+    const failures = success ? 0 : Math.min((last?.failures ?? 0) + 1, 6);
+    const delay = success ? 24 * 3600_000 : Math.min(15 * 60_000 * 2 ** (failures - 1), 6 * 3600_000);
+    writeStorage(UPDATE_KEY, { ...readStorage<Record<string, UpdateState | number>>(UPDATE_KEY, {}), [domain]: { next: Date.now() + delay, failures } });
     updating.delete(domain);
   }
 }
