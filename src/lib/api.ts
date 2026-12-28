@@ -11,7 +11,7 @@ export const accountInputSchema = z.object({
 });
 export type AccountInput = z.infer<typeof accountInputSchema>;
 
-export type Account = Omit<AccountInput, 'password'> & { id: string; enabled: boolean; status: string; lastSync: string | null; unread: number };
+export type Account = Omit<AccountInput, 'password'> & { id: string; authType: 'password' | 'google'; enabled: boolean; status: string; lastSync: string | null; unread: number };
 export type Message = { id: number; accountId: string; accountEmail: string; mailbox: string; uid: number; sender: string; subject: string; snippet: string; date: string; isRead: boolean; hasAttachments: boolean; flagged: boolean };
 export type Attachment = { index: number; filename: string; mimeType: string; size: number };
 export type MessageDetail = { summary: Message; from: string; to: string; text: string; html: string | null; attachments: Attachment[]; headers: string };
@@ -26,11 +26,13 @@ export const api = {
   accounts: () => desktop<Account[]>('accounts'),
   messages: (filter: Filter) => desktop<Message[]>('messages', { filter }),
   addAccount: (input: AccountInput) => desktop<Account>('add_account', { input }),
+  addGoogleAccount: () => desktop<Account>('add_google_account'),
   syncAccount: (id: string, depth = 100) => desktop<number>('sync_account', { id, depth }),
   messageDetail: (id: number) => desktop<MessageDetail>('message_detail', { id }),
   attachment: (id: number, index: number) => desktop<[string, string, string]>('attachment', { id, index }),
   deleteAccount: (id: string, purge: boolean) => desktop<void>('delete_account', { id, purge }),
   reconnectAccount: (id: string, password: string) => desktop<void>('reconnect_account', { id, password }),
+  reconnectGoogleAccount: (id: string) => desktop<void>('reconnect_google_account', { id }),
   setMessageFlag: (id: number, flag: 'seen' | 'flagged', enabled: boolean) => desktop<void>('set_message_flag', { id, flag, enabled }),
 };
 

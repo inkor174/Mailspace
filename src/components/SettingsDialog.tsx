@@ -29,7 +29,7 @@ export function SettingsDialog({ open, close }: { open: boolean; close: () => vo
           <p>IMAP settings are found from the built-in provider list and Thunderbird's provider database. Domains without compatible settings cannot be connected yet.</p>
         </section>
         <section><h3>Security</h3>
-          <p>Passwords are saved in the Windows credential store. Remote images in HTML mail are blocked. OAuth2 sign-in is not supported yet.</p>
+          <p>Passwords and Google refresh tokens are saved in the Windows credential store. Remote images in HTML mail are blocked.</p>
         </section>
       </DialogContent>
       <DialogActions><Button appearance="primary" onClick={close}>Done</Button></DialogActions>

@@ -9,6 +9,7 @@ pub struct Account {
     pub host: String,
     pub port: u16,
     pub encryption: Encryption,
+    pub auth_type: AuthType,
     pub enabled: bool,
     pub status: String,
     pub last_sync: Option<String>,
@@ -20,6 +21,13 @@ pub struct Account {
 pub enum Encryption {
     Tls,
     Starttls,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AuthType {
+    Password,
+    Google,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

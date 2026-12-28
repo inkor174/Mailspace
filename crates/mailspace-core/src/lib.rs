@@ -1,13 +1,31 @@
+pub mod google;
 pub mod imap;
 pub mod model;
 pub mod store;
 
-use model::{Account, MessageDetail, MessageFilter, MessageSummary, NewAccount};
+use model::{
+    Account, AuthType, Encryption, MessageDetail, MessageFilter, MessageSummary, NewAccount,
+};
 use std::{path::Path, sync::Mutex};
 use store::Store;
 
 pub struct MailService {
     db: Mutex<Store>,
+}
+
+async fn access_secret(account: &Account) -> Result<String, String> {
+    let stored = keyring::Entry::new("MailSpace", &account.id)
+        .map_err(|_| "Secure credential storage is unavailable.")?
+        .get_password()
+        .map_err(|_| "Credentials are unavailable. Reconnect this account.")?;
+    match account.auth_type {
+        AuthType::Password => Ok(stored),
+        AuthType::Google => {
+            let credential: google::GoogleCredential = serde_json::from_str(&stored)
+                .map_err(|_| "Google authorization is unavailable. Sign in again.".to_string())?;
+            google::refresh_access_token(&credential).await
+        }
+    }
 }
 
 impl MailService {
@@ -47,6 +65,7 @@ impl MailService {
             host: input.host.trim().to_string(),
             port: input.port,
             encryption: input.encryption,
+            auth_type: AuthType::Password,
             enabled: true,
             status: "connected".into(),
             last_sync: None,
@@ -65,6 +84,43 @@ impl MailService {
         Ok(account)
     }
 
+    pub async fn add_google_account(
+        &self,
+        email: String,
+        credential: google::GoogleCredential,
+        access_token: &str,
+    ) -> Result<Account, String> {
+        if !email.contains('@') {
+            return Err("Google did not provide a valid email address.".into());
+        }
+        let account = Account {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: email.split('@').next().unwrap_or(&email).to_string(),
+            email,
+            host: "imap.gmail.com".into(),
+            port: 993,
+            encryption: Encryption::Tls,
+            auth_type: AuthType::Google,
+            enabled: true,
+            status: "connected".into(),
+            last_sync: None,
+            unread: 0,
+        };
+        imap::test_connection(&account, access_token).await?;
+        let stored = serde_json::to_string(&credential)
+            .map_err(|_| "Could not save Google authorization.")?;
+        keyring::Entry::new("MailSpace", &account.id)
+            .map_err(|_| "Secure credential storage is unavailable.".to_string())?
+            .set_password(&stored)
+            .map_err(|_| "Could not save Google authorization securely.".to_string())?;
+        if let Err(error) = self.db()?.add_account(&account) {
+            let _ = keyring::Entry::new("MailSpace", &account.id)
+                .and_then(|entry| entry.delete_credential());
+            return Err(error.to_string());
+        }
+        Ok(account)
+    }
+
     pub async fn sync_account(&self, id: &str, depth: usize) -> Result<usize, String> {
         let account = self
             .db()?
@@ -74,10 +130,13 @@ impl MailService {
         if !account.enabled {
             return Err("Account is disconnected.".into());
         }
-        let password = keyring::Entry::new("MailSpace", id)
-            .map_err(|_| "Secure credential storage is unavailable.")?
-            .get_password()
-            .map_err(|_| "Credentials are unavailable. Reconnect this account.")?;
+        let password = match access_secret(&account).await {
+            Ok(secret) => secret,
+            Err(error) => {
+                let _ = self.db()?.set_status(id, "error");
+                return Err(error);
+            }
+        };
         let cursor = self.db()?.cursor(id, "INBOX").map_err(|e| e.to_string())?;
         self.db()?
             .set_status(id, "syncing")
@@ -123,10 +182,7 @@ impl MailService {
             .account(&summary.account_id)
             .map_err(|e| e.to_string())?
             .ok_or("Account not found")?;
-        let password = keyring::Entry::new("MailSpace", &account.id)
-            .map_err(|_| "Secure credential storage is unavailable.")?
-            .get_password()
-            .map_err(|_| "Credentials are unavailable.")?;
+        let password = access_secret(&account).await?;
         let (detail, _) = imap::fetch_message(&account, &password, summary).await?;
         Ok(detail)
     }
@@ -146,10 +202,7 @@ impl MailService {
             .account(&summary.account_id)
             .map_err(|e| e.to_string())?
             .ok_or("Account not found")?;
-        let password = keyring::Entry::new("MailSpace", &account.id)
-            .map_err(|_| "Secure credential storage is unavailable.")?
-            .get_password()
-            .map_err(|_| "Credentials are unavailable.")?;
+        let password = access_secret(&account).await?;
         let (detail, payloads) = imap::fetch_message(&account, &password, summary).await?;
         let attachment = detail
             .attachments
@@ -180,11 +233,39 @@ impl MailService {
             .account(id)
             .map_err(|e| e.to_string())?
             .ok_or("Account not found")?;
+        if account.auth_type == AuthType::Google {
+            return Err("Use Sign in with Google to reconnect this account.".into());
+        }
         imap::test_connection(&account, password).await?;
         keyring::Entry::new("MailSpace", id)
             .map_err(|_| "Secure credential storage is unavailable.")?
             .set_password(password)
             .map_err(|_| "Could not save credentials securely.")?;
+        self.db()?.enable_account(id).map_err(|e| e.to_string())
+    }
+
+    pub async fn reconnect_google_account(
+        &self,
+        id: &str,
+        email: &str,
+        credential: google::GoogleCredential,
+        access_token: &str,
+    ) -> Result<(), String> {
+        let account = self
+            .db()?
+            .account(id)
+            .map_err(|e| e.to_string())?
+            .ok_or("Account not found")?;
+        if account.auth_type != AuthType::Google || !account.email.eq_ignore_ascii_case(email) {
+            return Err("Choose the same Google account to reconnect.".into());
+        }
+        imap::test_connection(&account, access_token).await?;
+        let stored = serde_json::to_string(&credential)
+            .map_err(|_| "Could not save Google authorization.")?;
+        keyring::Entry::new("MailSpace", id)
+            .map_err(|_| "Secure credential storage is unavailable.".to_string())?
+            .set_password(&stored)
+            .map_err(|_| "Could not save Google authorization securely.".to_string())?;
         self.db()?.enable_account(id).map_err(|e| e.to_string())
     }
 
@@ -207,10 +288,7 @@ impl MailService {
         if !account.enabled {
             return Err("Reconnect this account before editing messages.".into());
         }
-        let password = keyring::Entry::new("MailSpace", &account.id)
-            .map_err(|_| "Secure credential storage is unavailable.")?
-            .get_password()
-            .map_err(|_| "Credentials are unavailable.")?;
+        let password = access_secret(&account).await?;
         imap::set_flag(&account, &password, &summary, validity, flag, enabled).await?;
         self.db()?
             .set_message_flag(id, flag, enabled)

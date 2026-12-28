@@ -1,5 +1,5 @@
-use crate::model::{Account, Attachment, Encryption, MessageDetail, MessageSummary};
-use async_imap::{Client, Session};
+use crate::model::{Account, Attachment, AuthType, Encryption, MessageDetail, MessageSummary};
+use async_imap::{Authenticator, Client, Session};
 use futures_util::TryStreamExt;
 use mailparse::MailHeaderMap;
 use tokio::net::TcpStream;
@@ -70,9 +70,33 @@ async fn client(
     }
 }
 
-pub async fn connect(account: &Account, password: &str) -> Result<ImapSession, String> {
-    client(account).await?.login(&account.email, password).await
-        .map_err(|_| "Authentication failed. Check the password or use an app password if your provider requires one.".to_string())
+struct Xoauth2 {
+    response: Vec<u8>,
+    sent: bool,
+}
+
+impl Authenticator for Xoauth2 {
+    type Response = Vec<u8>;
+    fn process(&mut self, _: &[u8]) -> Self::Response {
+        if self.sent {
+            Vec::new()
+        } else {
+            self.sent = true;
+            self.response.clone()
+        }
+    }
+}
+
+pub async fn connect(account: &Account, secret: &str) -> Result<ImapSession, String> {
+    let client = client(account).await?;
+    match account.auth_type {
+        AuthType::Password => client.login(&account.email, secret).await
+            .map_err(|_| "Authentication failed. Check the password or use an app password if your provider requires one.".to_string()),
+        AuthType::Google => client.authenticate("XOAUTH2", Xoauth2 {
+            response: format!("user={}\x01auth=Bearer {}\x01\x01", account.email, secret).into_bytes(),
+            sent: false,
+        }).await.map_err(|_| "Google authorization failed. Sign in with Google again.".to_string()),
+    }
 }
 
 pub async fn test_connection(account: &Account, password: &str) -> Result<(), String> {

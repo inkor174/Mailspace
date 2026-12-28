@@ -30,6 +30,7 @@ export default function App({ dark, toggleTheme }: { dark: boolean; toggleTheme:
   const sync=useMutation({mutationFn:async(id:string)=>api.syncAccount(id,syncLimit),onSuccess:refresh});
   const remove=useMutation({mutationFn:async()=>api.deleteAccount(deleteId!,purge),onSuccess:()=>{setDeleteId(undefined);setSelected(undefined);refresh();}});
   const reconnect=useMutation({mutationFn:async()=>api.reconnectAccount(reconnectId!,reconnectPassword),onSuccess:()=>{const id=reconnectId!;setReconnectId(undefined);setReconnectPassword('');refresh();sync.mutate(id);}});
+  const googleReconnect=useMutation({mutationFn:api.reconnectGoogleAccount,onSuccess:(_,id)=>{refresh();sync.mutate(id);}});
   const attachment=useMutation({mutationFn:async(index:number)=>api.attachment(selected!,index),onSuccess:([filename,mime,encoded])=>downloadAttachment(filename,mime,encoded)});
   const flagUpdate=useMutation({mutationFn:async(args:{flag:'seen'|'flagged';enabled:boolean})=>api.setMessageFlag(selected!,args.flag,args.enabled),onSuccess:()=>{refresh();queryClient.invalidateQueries({queryKey:['detail',selected]});}});
   const chooseView=(next:View)=>{setView(next);setAccountId(undefined);setOffset(0);setSelected(undefined);};
@@ -55,7 +56,7 @@ export default function App({ dark, toggleTheme }: { dark: boolean; toggleTheme:
         <div className="section-label">ACCOUNTS <span>{accounts.data?.length??0}</span></div>
         <div className="accounts">{accounts.data?.map(a=><div key={a.id} className={`account-item ${accountId===a.id?'active':''}`}>
           <button className="account-select" onClick={()=>chooseAccount(a.id)}><span className="account-avatar">{a.email.slice(0,1).toUpperCase()}</span><span className="account-copy"><strong>{a.name}</strong><small>{a.email}</small></span><span className={`status-dot ${a.status}`}/></button>
-          <div className="account-actions"><Button size="small" appearance="subtle" icon={<ArrowSync24Regular/>} aria-label={a.enabled?`Sync ${a.email}`:`Reconnect ${a.email}`} onClick={()=>a.enabled?sync.mutate(a.id):setReconnectId(a.id)} disabled={sync.isPending}/><Button size="small" appearance="subtle" icon={<Delete24Regular/>} aria-label={`Remove ${a.email}`} onClick={()=>setDeleteId(a.id)}/></div>
+          <div className="account-actions"><Button size="small" appearance="subtle" icon={<ArrowSync24Regular/>} aria-label={a.enabled&&a.status!=='error'?`Sync ${a.email}`:`Reconnect ${a.email}`} onClick={()=>a.authType==='google'&&(!a.enabled||a.status==='error')?googleReconnect.mutate(a.id):a.enabled?sync.mutate(a.id):setReconnectId(a.id)} disabled={sync.isPending||googleReconnect.isPending}/><Button size="small" appearance="subtle" icon={<Delete24Regular/>} aria-label={`Remove ${a.email}`} onClick={()=>setDeleteId(a.id)}/></div>
         </div>)}</div>
         <button className="sidebar-footer" onClick={()=>setSettingsOpen(true)}><Settings24Regular/> Settings</button>
       </aside>}
@@ -64,6 +65,7 @@ export default function App({ dark, toggleTheme }: { dark: boolean; toggleTheme:
         <div className="search-box"><Search24Regular/><Input appearance="underline" placeholder="Search sender or subject" value={search} onChange={(_,d)=>{setSearch(d.value);setOffset(0)}} aria-label="Search mail"/></div>
         {!isDesktop && <div className="notice">Open MailSpace as a desktop app to connect and read IMAP accounts.</div>}
         {sync.isError&&<div className="notice error" role="alert">{errorText(sync.error)}</div>}
+        {googleReconnect.isError&&<div className="notice error" role="alert">{errorText(googleReconnect.error)}</div>}
         {messages.isError&&<div className="notice error" role="alert">{errorText(messages.error)}</div>}
         <div className="message-list">{messages.isLoading&&isDesktop?<div className="centered"><Spinner label="Loading mail"/></div>:items.length?items.map((m:Message)=><button key={m.id} className={`message-row ${selected===m.id?'selected':''} ${!m.isRead?'unread':''}`} onClick={()=>{setSelected(m.id);setRightOpen(true);}}>
           <span className="sender-avatar">{m.sender.slice(0,1).toUpperCase()||'@'}</span><span className="message-main"><span className="message-top"><strong>{m.sender||'Unknown sender'}</strong><time>{dateLabel(m.date)}</time></span><span className="subject-line">{m.subject||'(no subject)'}</span><span className="snippet-line">{m.snippet||m.accountEmail}</span></span><span className="message-badges">{m.hasAttachments&&<Attach24Regular/>}{m.flagged&&<Star24Regular/>}{!m.isRead&&<i/>}</span>

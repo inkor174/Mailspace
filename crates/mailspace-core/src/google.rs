@@ -1,0 +1,170 @@
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::time::Duration;
+use url::Url;
+
+const SCOPE: &str = "https://mail.google.com/ openid email";
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct GoogleCredential {
+    pub client_id: String,
+    pub refresh_token: String,
+}
+
+#[derive(Deserialize)]
+struct TokenResponse {
+    access_token: String,
+    refresh_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct UserInfo {
+    email: String,
+    email_verified: bool,
+}
+
+fn http_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|_| "Could not initialize a secure connection to Google.".into())
+}
+
+pub fn nonce() -> String {
+    let mut bytes = [0u8; 32];
+    bytes[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    bytes[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+pub fn challenge(verifier: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+}
+
+pub fn authorization_url(
+    client_id: &str,
+    redirect_uri: &str,
+    state: &str,
+    challenge: &str,
+) -> String {
+    let mut url =
+        Url::parse("https://accounts.google.com/o/oauth2/v2/auth").expect("valid Google URL");
+    url.query_pairs_mut()
+        .append_pair("client_id", client_id)
+        .append_pair("redirect_uri", redirect_uri)
+        .append_pair("response_type", "code")
+        .append_pair("scope", SCOPE)
+        .append_pair("access_type", "offline")
+        .append_pair("prompt", "consent")
+        .append_pair("code_challenge", challenge)
+        .append_pair("code_challenge_method", "S256")
+        .append_pair("state", state);
+    url.into()
+}
+
+pub async fn exchange_code(
+    client_id: &str,
+    code: &str,
+    verifier: &str,
+    redirect_uri: &str,
+) -> Result<(String, GoogleCredential), String> {
+    let response = http_client()?
+        .post("https://oauth2.googleapis.com/token")
+        .form(&[
+            ("client_id", client_id),
+            ("code", code),
+            ("code_verifier", verifier),
+            ("redirect_uri", redirect_uri),
+            ("grant_type", "authorization_code"),
+        ])
+        .send()
+        .await
+        .map_err(|_| "Could not reach Google's token service.".to_string())?;
+    if !response.status().is_success() {
+        return Err("Google did not authorize MailSpace. Check the OAuth client configuration and try again.".into());
+    }
+    let tokens: TokenResponse = response
+        .json()
+        .await
+        .map_err(|_| "Google returned an invalid token response.".to_string())?;
+    let refresh_token = tokens
+        .refresh_token
+        .ok_or("Google did not provide an offline refresh token. Try signing in again.")?;
+    Ok((
+        tokens.access_token,
+        GoogleCredential {
+            client_id: client_id.into(),
+            refresh_token,
+        },
+    ))
+}
+
+pub async fn refresh_access_token(credential: &GoogleCredential) -> Result<String, String> {
+    let response = http_client()?
+        .post("https://oauth2.googleapis.com/token")
+        .form(&[
+            ("client_id", credential.client_id.as_str()),
+            ("refresh_token", credential.refresh_token.as_str()),
+            ("grant_type", "refresh_token"),
+        ])
+        .send()
+        .await
+        .map_err(|_| {
+            "Could not refresh Google authorization. Check your connection.".to_string()
+        })?;
+    if !response.status().is_success() {
+        return Err(
+            "Google authorization expired or was revoked. Sign in with Google again.".into(),
+        );
+    }
+    let tokens: TokenResponse = response
+        .json()
+        .await
+        .map_err(|_| "Google returned an invalid token response.".to_string())?;
+    Ok(tokens.access_token)
+}
+
+pub async fn authorized_email(access_token: &str) -> Result<String, String> {
+    let response = http_client()?
+        .get("https://openidconnect.googleapis.com/v1/userinfo")
+        .bearer_auth(access_token)
+        .send()
+        .await
+        .map_err(|_| "Could not verify the Google account identity.".to_string())?;
+    if !response.status().is_success() {
+        return Err("Google account identity could not be verified.".into());
+    }
+    let info: UserInfo = response
+        .json()
+        .await
+        .map_err(|_| "Google returned invalid account information.".to_string())?;
+    if !info.email_verified || !info.email.contains('@') {
+        return Err("Google did not confirm a verified email address.".into());
+    }
+    Ok(info.email)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn authorization_uses_pkce_and_loopback() {
+        let verifier = nonce();
+        assert!(verifier.len() >= 43);
+        let url = Url::parse(&authorization_url(
+            "client",
+            "http://127.0.0.1:1234",
+            "state",
+            &challenge(&verifier),
+        ))
+        .unwrap();
+        let query = url
+            .query_pairs()
+            .collect::<std::collections::HashMap<_, _>>();
+        assert_eq!(query.get("code_challenge_method").unwrap(), "S256");
+        assert_eq!(query.get("state").unwrap(), "state");
+        assert_eq!(query.get("scope").unwrap(), SCOPE);
+    }
+}

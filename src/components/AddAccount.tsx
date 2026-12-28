@@ -55,6 +55,11 @@ export function AddAccount({ open, close, added }: { open: boolean; close: () =>
         : message);
     },
   });
+  const googleMutation = useMutation({
+    mutationFn: api.addGoogleAccount,
+    onSuccess: account => { reset(); added(account.id); },
+    onError: e => setError(e instanceof Error ? e.message : String(e)),
+  });
 
   const changeEmail = (next: string) => {
     setEmail(next);
@@ -69,10 +74,10 @@ export function AddAccount({ open, close, added }: { open: boolean; close: () =>
         <p className="muted">Enter your email and password. MailSpace detects the IMAP settings automatically.</p>
         <Field label="Email address" required><Input value={email} onChange={(_, data) => changeEmail(data.value)} type="email" autoComplete="email" placeholder="name@example.com" /></Field>
         <Field label="Password or app password" required><Input value={password} onChange={(_, data) => { setPassword(data.value); setError(''); }} type="password" autoComplete="new-password" /></Field>
-        {isGmail && <p className="muted">Gmail needs a Google app password with 2-Step Verification. MailSpace does not support Sign in with Google yet.</p>}
+        {isGmail && <p className="muted">Use Sign in with Google, or enter a Google app password below.</p>}
         {error && <p className="error" role="alert">{error}</p>}
       </DialogContent>
-      <DialogActions><Button onClick={reset}>Cancel</Button><Button appearance="primary" disabled={mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? 'Connecting…' : 'Connect account'}</Button></DialogActions>
+      <DialogActions><Button onClick={reset}>Cancel</Button><Button disabled={mutation.isPending || googleMutation.isPending} onClick={() => googleMutation.mutate()}>{googleMutation.isPending ? 'Waiting for Google…' : 'Sign in with Google'}</Button><Button appearance="primary" disabled={mutation.isPending || googleMutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? 'Connecting…' : 'Connect with password'}</Button></DialogActions>
     </DialogBody></DialogSurface>
   </Dialog>;
 }
