@@ -14,6 +14,12 @@ use url::Url;
 struct AppState(MailService, MailServerDiscovery);
 
 #[tauri::command]
+fn google_oauth_available() -> bool {
+    option_env!("MAILSPACE_GOOGLE_CLIENT_ID")
+        .is_some_and(|id| !id.trim().is_empty())
+}
+
+#[tauri::command]
 async fn discover_provider(
     email: String,
     state: tauri::State<'_, AppState>,
@@ -194,6 +200,7 @@ pub fn run() {
             add_account,
             discover_provider,
             clear_discovery_cache,
+            google_oauth_available,
             add_google_account,
             reconnect_google_account,
             sync_account,

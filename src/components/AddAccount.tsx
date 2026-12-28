@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, Select } from '@fluentui/react-components';
 import { api, accountInputSchema } from '../lib/api';
-import { emailDomain, knownProvider, lookupProvider, resolveLoginUsername, type ProviderMatch } from '../lib/providers';
+import { emailDomain, knownProvider, lookupProvider, resolveLoginUsername, updateProviderInBackground, type ProviderMatch } from '../lib/providers';
 
 const displayName = (email: string) => email.split('@')[0].split('+')[0].replace(/[._-]+/g, ' ').trim() || email;
 const emptySettings: ProviderMatch = { name: 'Custom provider', host: '', port: 993, encryption: 'tls', usernamePattern: '%EMAILADDRESS%', authMethods: ['password-cleartext'], source: 'manual', requiresConfirmation: true };
@@ -16,7 +16,11 @@ export function AddAccount({ open, close, added }: { open: boolean; close: () =>
   const [confirmed, setConfirmed] = useState(false);
   const [discovery, setDiscovery] = useState<'idle' | 'looking' | 'found' | 'missing'>('idle');
   const [error, setError] = useState('');
+  const [googleAvailable, setGoogleAvailable] = useState(false);
   const isGmail = ['gmail.com', 'googlemail.com'].includes(emailDomain(email) ?? '');
+  useEffect(() => {
+    if (open) void api.googleOAuthAvailable().then(setGoogleAvailable).catch(() => setGoogleAvailable(false));
+  }, [open]);
   const current = manual ?? (detected?.email === email ? detected.settings : null) ?? knownProvider(email);
   const reset = () => { setEmail(''); setPassword(''); setDetected(null); setManual(null); setAdvancedOpen(false); setConfirmed(false); setDiscovery('idle'); setError(''); close(); };
 
@@ -78,6 +82,7 @@ export function AddAccount({ open, close, added }: { open: boolean; close: () =>
 
   const changeEmail = (next: string) => {
     const settings = knownProvider(next);
+    if (settings) void updateProviderInBackground(next);
     setEmail(next); setDetected(settings ? { email: next, settings } : null); setManual(null);
     setConfirmed(false); setError('');
     setDiscovery(settings ? 'found' : emailDomain(next) ? 'looking' : 'idle');
@@ -96,7 +101,7 @@ export function AddAccount({ open, close, added }: { open: boolean; close: () =>
         <Field label="Email address" required><Input value={email} onChange={(_, data) => changeEmail(data.value)} type="email" autoComplete="email" placeholder="name@example.com" /></Field>
         {discovery !== 'idle' && <p className="provider-status" role="status">{discovery === 'looking' ? 'Finding mail settings…' : current ? `${current.name} · ${current.source}` : 'No settings found. Open Advanced settings.'}</p>}
         <Field label="Password or app password" required><Input value={password} onChange={(_, data) => { setPassword(data.value); setError(''); }} type="password" autoComplete="new-password" /></Field>
-        {isGmail && <p className="muted">Use Sign in with Google, or enter a Google app password.</p>}
+        {isGmail && <p className="muted">{googleAvailable ? 'Use Sign in with Google, or enter a Google app password.' : 'Use a Google app password. Google sign-in requires an OAuth client ID in this build.'}</p>}
         <details className="advanced-settings" open={advancedOpen} onToggle={event => setAdvancedOpen(event.currentTarget.open)}>
           <summary>Advanced settings and diagnostics</summary>
           <p>Source: {shown.source}. Authentication: {shown.authMethods.join(', ') || 'not specified'}.</p>
@@ -108,7 +113,7 @@ export function AddAccount({ open, close, added }: { open: boolean; close: () =>
         </details>
         {error && <p className="error" role="alert">{error}</p>}
       </DialogContent>
-      <DialogActions><Button onClick={reset}>Cancel</Button><Button disabled={mutation.isPending || googleMutation.isPending} onClick={() => googleMutation.mutate()}>{googleMutation.isPending ? 'Waiting for Google…' : 'Sign in with Google'}</Button><Button appearance="primary" disabled={mutation.isPending || googleMutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? 'Connecting…' : 'Connect with password'}</Button></DialogActions>
+      <DialogActions><Button onClick={reset}>Cancel</Button>{googleAvailable && <Button disabled={mutation.isPending || googleMutation.isPending} onClick={() => googleMutation.mutate()}>{googleMutation.isPending ? 'Waiting for Google…' : 'Sign in with Google'}</Button>}<Button appearance="primary" disabled={mutation.isPending || googleMutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? 'Connecting…' : 'Connect with password'}</Button></DialogActions>
     </DialogBody></DialogSurface>
   </Dialog>;
 }

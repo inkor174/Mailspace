@@ -28,6 +28,7 @@ export const api = {
   messages: (filter: Filter) => desktop<Message[]>('messages', { filter }),
   addAccount: (input: AccountInput) => desktop<Account>('add_account', { input }),
   addGoogleAccount: () => desktop<Account>('add_google_account'),
+  googleOAuthAvailable: () => desktop<boolean>('google_oauth_available'),
   syncAccount: (id: string, depth = 100) => desktop<number>('sync_account', { id, depth }),
   messageDetail: (id: number) => desktop<MessageDetail>('message_detail', { id }),
   attachment: (id: number, index: number) => desktop<[string, string, string]>('attachment', { id, index }),

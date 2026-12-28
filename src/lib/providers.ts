@@ -33,6 +33,7 @@ export function resolveLoginUsername(pattern: string, email: string): string | n
 const validHost = (host: string) => /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host);
 const CUSTOM_KEY = 'mailspace-custom-providers-v1';
 const CACHE_KEY = 'mailspace-discovery-cache-v1';
+const UPDATE_KEY = 'mailspace-provider-update-v1';
 type Cached = { value: ProviderMatch | null; expires: number };
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -157,7 +158,7 @@ async function fetchProvider(email: string, signal?: AbortSignal): Promise<Provi
     } | null>('discover_provider', { email });
     if (signal?.aborted) throw new DOMException('Discovery cancelled', 'AbortError');
     return result ? {
-      ...result, requiresOAuth: result.authMethods.length > 0 && result.authMethods.every(method => method === 'oauth2'),
+      ...result, requiresOAuth: !['gmail.com', 'googlemail.com'].includes(domain) && result.authMethods.length > 0 && result.authMethods.every(method => method === 'oauth2'),
       unsupportedLogin: !resolveLoginUsername(result.usernamePattern, email),
     } : null;
   }
@@ -179,7 +180,7 @@ async function fetchProvider(email: string, signal?: AbortSignal): Promise<Provi
     return {
       name: (() => { const label = document.querySelector('displayShortName')?.textContent?.trim() || domain; return /^[\x20-\x7e]+$/.test(label) ? label : domain; })(),
       host, port, encryption, source: 'thunderbird' as const, usernamePattern: username, authMethods: authentications.filter((item): item is string => !!item),
-      requiresOAuth: authentications.length > 0 && authentications.every(item => item === 'oauth2'),
+      requiresOAuth: !['gmail.com', 'googlemail.com'].includes(domain) && authentications.length > 0 && authentications.every(item => item === 'oauth2'),
       unsupportedLogin: !resolveLoginUsername(username, email),
     };
   }).filter((item): item is NonNullable<typeof item> => item !== null);
@@ -216,4 +217,25 @@ export async function refreshProvider(email: string): Promise<ProviderMatch | nu
   const result = await fetchProvider(email);
   remember(domain, result);
   return result;
+}
+
+const updating = new Set<string>();
+export async function updateProviderInBackground(email: string): Promise<void> {
+  if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return;
+  const domain = emailDomain(email);
+  if (!domain || updating.has(domain) || customProviders()[domain]) return;
+  const timestamps = readStorage<Record<string, number>>(UPDATE_KEY, {});
+  if ((timestamps[domain] ?? 0) > Date.now()) return;
+  updating.add(domain);
+  let nextCheck = Date.now() + 15 * 60_000;
+  try {
+    const result = await fetchProvider(email);
+    if (result) remember(domain, result);
+    nextCheck = Date.now() + (result ? 24 * 3600_000 : 15 * 60_000);
+  } catch {
+    // Keep the bundled configuration and retry on the next launch.
+  } finally {
+    writeStorage(UPDATE_KEY, { ...readStorage<Record<string, number>>(UPDATE_KEY, {}), [domain]: nextCheck });
+    updating.delete(domain);
+  }
 }

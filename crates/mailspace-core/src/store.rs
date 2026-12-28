@@ -282,6 +282,19 @@ impl Store {
 mod tests {
     use super::*;
     #[test]
+    fn migrates_existing_password_accounts() {
+        let path = std::env::temp_dir().join(format!("mailspace-migration-{}.db", uuid::Uuid::new_v4()));
+        let legacy = Connection::open(&path).unwrap();
+        legacy.execute_batch("CREATE TABLE accounts (id TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, encryption TEXT NOT NULL, enabled INTEGER NOT NULL, status TEXT NOT NULL, last_sync TEXT); INSERT INTO accounts VALUES ('old', 'old@example.com', 'Old', 'imap.example.com', 993, 'tls', 1, 'connected', NULL);").unwrap();
+        drop(legacy);
+        let db = Store::open(&path).unwrap();
+        let account = db.account("old").unwrap().unwrap();
+        assert_eq!(account.auth_type, AuthType::Password);
+        assert_eq!(account.login_username, "old@example.com");
+        drop(db);
+        let _ = std::fs::remove_file(&path);
+    }
+    #[test]
     fn uidvalidity_change_removes_old_messages() {
         let mut db = Store::open(Path::new(":memory:")).unwrap();
         db.add_account(&Account {

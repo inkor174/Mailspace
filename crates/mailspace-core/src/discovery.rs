@@ -123,6 +123,9 @@ fn public_ip(ip: IpAddr) -> bool {
                 || (a == 198 && (b == 18 || b == 19)))
         }
         IpAddr::V6(ip) => {
+            if let Some(mapped) = ip.to_ipv4_mapped() {
+                return public_ip(IpAddr::V4(mapped));
+            }
             !(ip.is_loopback()
                 || ip.is_unspecified()
                 || ip.is_unique_local()
@@ -537,6 +540,7 @@ mod tests {
         .is_none());
         assert!(!valid_domain("localhost"));
         assert!(!public_ip("127.0.0.1".parse().unwrap()));
+        assert!(!public_ip("::ffff:127.0.0.1".parse().unwrap()));
     }
 
     #[test]

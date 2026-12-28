@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, Spinner, Switch } from '@fluentui/react-components';
 import { Add24Regular, ArrowSync24Regular, Attach24Regular, ChevronLeft24Regular, ChevronRight24Regular, Delete24Regular, Mail24Regular, MailUnread24Regular, Search24Regular, Settings24Regular, Star24Regular, WeatherMoon24Regular, WeatherSunny24Regular } from '@fluentui/react-icons';
@@ -8,6 +8,7 @@ import { useUiStore } from './lib/uiStore';
 import { AddAccount } from './components/AddAccount';
 import { SettingsDialog } from './components/SettingsDialog';
 import brandIcon from './assets/mailspace-icon.png';
+import { updateProviderInBackground } from './lib/providers';
 
 type View = 'all' | 'unread' | 'flagged' | 'attachments';
 const dateLabel = (value: string) => value ? new Date(value).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
@@ -23,6 +24,7 @@ export default function App({ dark, toggleTheme }: { dark: boolean; toggleTheme:
   const syncLimit=useUiStore(s=>s.syncLimit);
   const [offset,setOffset]=useState(0);
   const accounts=useQuery({queryKey:['accounts'],queryFn:api.accounts,enabled:isDesktop});
+  useEffect(() => { accounts.data?.forEach(account => { void updateProviderInBackground(account.email); }); }, [accounts.data]);
   const filter:Filter=useMemo(() => ({accountId,unreadOnly:view==='unread',attachmentsOnly:view==='attachments',flaggedOnly:view==='flagged',query:search,limit:50,offset}),[accountId,view,search,offset]);
   const messages=useQuery({queryKey:['messages',filter],queryFn:()=>api.messages(filter),enabled:isDesktop});
   const detail=useQuery({queryKey:['detail',selected],queryFn:()=>api.messageDetail(selected!),enabled:isDesktop && !!selected});
