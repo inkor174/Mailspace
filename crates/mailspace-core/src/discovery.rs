@@ -1,5 +1,5 @@
 use futures_util::StreamExt;
-use hickory_resolver::TokioResolver;
+use hickory_resolver::{proto::rr::RData, TokioResolver};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -365,8 +365,12 @@ async fn dns_srv(domain: &str) -> Option<DiscoveryResult> {
             continue;
         };
         let mut choices = records
+            .answers()
             .iter()
             .filter_map(|record| {
+                let RData::SRV(record) = record.data() else {
+                    return None;
+                };
                 let host = record
                     .target()
                     .to_utf8()
@@ -417,7 +421,10 @@ fn mx_provider(host: &str) -> Option<(&'static str, &'static str, bool)> {
 async fn dns_mx(domain: &str) -> Option<DiscoveryResult> {
     let resolver = resolver()?;
     let records = resolver.mx_lookup(format!("{domain}.")).await.ok()?;
-    for record in records.iter() {
+    for record in records.answers() {
+        let RData::MX(record) = record.data() else {
+            continue;
+        };
         let exchange = record
             .exchange()
             .to_utf8()
