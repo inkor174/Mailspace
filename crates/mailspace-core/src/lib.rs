@@ -1,12 +1,15 @@
 pub mod discovery;
+pub mod gmail;
 pub mod google;
 pub mod imap;
 pub mod model;
 pub mod store;
 pub mod vault;
 
+use futures_util::{stream, StreamExt};
 use model::{
-    Account, AuthType, Encryption, MessageDetail, MessageFilter, MessageSummary, NewAccount,
+    Account, AccountSecurity, AuthType, Encryption, GmailLabel, MessageDetail, MessageFilter,
+    MessageSummary, NewAccount, SecurityStatus,
 };
 use std::{path::Path, sync::Mutex};
 use store::Store;
@@ -47,6 +50,58 @@ impl MailService {
     }
     pub fn messages(&self, filter: &MessageFilter) -> Result<Vec<MessageSummary>, String> {
         self.db()?.messages(filter).map_err(|e| e.to_string())
+    }
+    pub fn gmail_labels(&self, account_id: &str) -> Result<Vec<GmailLabel>, String> {
+        self.db()?
+            .gmail_labels(account_id)
+            .map_err(|_| "Could not load Gmail labels.".into())
+    }
+    pub fn security_status(&self) -> Result<SecurityStatus, String> {
+        let db = self.db()?;
+        let accounts = db
+            .accounts()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|account| AccountSecurity {
+                id: account.id,
+                email: account.email,
+                method: match account.auth_type {
+                    AuthType::Password => "Password / app password",
+                    AuthType::Google => "Google OAuth2",
+                }
+                .into(),
+            })
+            .collect();
+        Ok(SecurityStatus {
+            database_encrypted: true,
+            credential_store: if cfg!(target_os = "windows") {
+                "Windows Credential Manager"
+            } else if cfg!(target_os = "macos") {
+                "macOS Keychain"
+            } else {
+                "System Secret Service"
+            }
+            .into(),
+            content_cache_enabled: db.content_cache_enabled().map_err(|e| e.to_string())?,
+            retention_days: db.retention_days().map_err(|e| e.to_string())?,
+            telemetry_enabled: false,
+            update_signature_verified: false,
+            app_version: env!("CARGO_PKG_VERSION").into(),
+            gmail_scope: "https://www.googleapis.com/auth/gmail.readonly".into(),
+            accounts,
+        })
+    }
+
+    pub fn set_cache_policy(&self, enabled: bool, days: u32) -> Result<(), String> {
+        self.db()?
+            .set_cache_policy(enabled, days)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn clear_content_cache(&self, account_id: Option<&str>) -> Result<(), String> {
+        self.db()?
+            .clear_content_cache(account_id)
+            .map_err(|e| e.to_string())
     }
 
     pub async fn add_account(&self, input: NewAccount) -> Result<Account, String> {
@@ -104,8 +159,8 @@ impl MailService {
             name: email.split('@').next().unwrap_or(&email).to_string(),
             login_username: email.clone(),
             email,
-            host: "imap.gmail.com".into(),
-            port: 993,
+            host: "gmail.googleapis.com".into(),
+            port: 443,
             encryption: Encryption::Tls,
             auth_type: AuthType::Google,
             enabled: true,
@@ -113,7 +168,11 @@ impl MailService {
             last_sync: None,
             unread: 0,
         };
-        imap::test_connection(&account, access_token).await?;
+        let provider = gmail::GmailProvider::new()?;
+        let profile = provider.profile(access_token).await?;
+        if !profile.email_address.eq_ignore_ascii_case(&account.email) {
+            return Err("The Google account does not match the Gmail account.".into());
+        }
         let stored = serde_json::to_string(&credential)
             .map_err(|_| "Could not save Google authorization.")?;
         keyring::Entry::new("MailSpace", &account.id)
@@ -144,6 +203,16 @@ impl MailService {
                 return Err(error);
             }
         };
+        if account.auth_type == AuthType::Google && account.host == "gmail.googleapis.com" {
+            self.db()?
+                .set_status(id, "syncing")
+                .map_err(|e| e.to_string())?;
+            let result = self.sync_gmail(&account, &password, depth).await;
+            if result.is_err() {
+                let _ = self.db()?.set_status(id, "error");
+            }
+            return result;
+        }
         let cursor = self.db()?.cursor(id, "INBOX").map_err(|e| e.to_string())?;
         self.db()?
             .set_status(id, "syncing")
@@ -178,6 +247,104 @@ impl MailService {
         }
     }
 
+    async fn sync_gmail(
+        &self,
+        account: &Account,
+        token: &str,
+        depth: usize,
+    ) -> Result<usize, String> {
+        let provider = gmail::GmailProvider::new()?;
+        let profile = provider.profile(token).await?;
+        if !profile.email_address.eq_ignore_ascii_case(&account.email) {
+            return Err("Google authorization belongs to a different Gmail account.".into());
+        }
+        let labels = provider.labels(token).await?;
+        let cursor = self
+            .db()?
+            .gmail_cursor(&account.id)
+            .map_err(|e| e.to_string())?;
+        let (ids, removed, history_id) = if let Some(cursor) = cursor {
+            match provider.history(token, &cursor).await? {
+                Some(delta) => (delta.changed, delta.deleted, delta.history_id),
+                None => (
+                    provider.recent_ids(token, depth).await?,
+                    Vec::new(),
+                    profile.history_id,
+                ),
+            }
+        } else {
+            (
+                provider.recent_ids(token, depth).await?,
+                Vec::new(),
+                profile.history_id,
+            )
+        };
+        let mut fetched = Vec::new();
+        let mut requests = stream::iter(ids)
+            .map(|id| {
+                let provider = &provider;
+                async move { provider.metadata(token, &id).await }
+            })
+            .buffer_unordered(4);
+        while let Some(result) = requests.next().await {
+            if let Some(message) = result? {
+                fetched.push(message);
+            }
+        }
+        let count = fetched.len();
+        let mut db = self.db()?;
+        for id in removed {
+            db.remove_gmail_message(&account.id, &id)
+                .map_err(|e| e.to_string())?;
+        }
+        for message in fetched {
+            db.upsert_gmail_message(
+                &message.summary(&account.id, &account.email),
+                &message.id,
+                &message.label_ids,
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        db.save_gmail_labels(&account.id, &labels)
+            .map_err(|e| e.to_string())?;
+        db.set_gmail_cursor(&account.id, &history_id)
+            .map_err(|e| e.to_string())?;
+        db.finish_sync(&account.id).map_err(|e| e.to_string())?;
+        Ok(count)
+    }
+
+    async fn raw_message(
+        &self,
+        account: &Account,
+        summary: &MessageSummary,
+    ) -> Result<Vec<u8>, String> {
+        if let Some(raw) = self
+            .db()?
+            .cached_content(summary.id)
+            .map_err(|e| e.to_string())?
+        {
+            return Ok(raw);
+        }
+        let secret = access_secret(account).await?;
+        let raw = if account.auth_type == AuthType::Google && account.host == "gmail.googleapis.com"
+        {
+            let remote_id = self
+                .db()?
+                .gmail_remote_id(summary.id)
+                .map_err(|e| e.to_string())?
+                .ok_or("Gmail message ID was not found.")?;
+            gmail::GmailProvider::new()?
+                .raw(&secret, &remote_id)
+                .await?
+        } else {
+            imap::fetch_raw_message(account, &secret, summary).await?
+        };
+        self.db()?
+            .cache_content(summary.id, &raw)
+            .map_err(|_| "Could not save the encrypted message cache.")?;
+        Ok(raw)
+    }
+
     pub async fn message_detail(&self, id: i64) -> Result<MessageDetail, String> {
         let summary = self
             .db()?
@@ -189,9 +356,8 @@ impl MailService {
             .account(&summary.account_id)
             .map_err(|e| e.to_string())?
             .ok_or("Account not found")?;
-        let password = access_secret(&account).await?;
-        let (detail, _) = imap::fetch_message(&account, &password, summary).await?;
-        Ok(detail)
+        let raw = self.raw_message(&account, &summary).await?;
+        imap::parse_raw_message(summary, &raw).map(|(detail, _)| detail)
     }
 
     pub async fn attachment(
@@ -209,8 +375,8 @@ impl MailService {
             .account(&summary.account_id)
             .map_err(|e| e.to_string())?
             .ok_or("Account not found")?;
-        let password = access_secret(&account).await?;
-        let (detail, payloads) = imap::fetch_message(&account, &password, summary).await?;
+        let raw = self.raw_message(&account, &summary).await?;
+        let (detail, payloads) = imap::parse_raw_message(summary, &raw)?;
         let attachment = detail
             .attachments
             .get(index)
@@ -229,6 +395,25 @@ impl MailService {
             .map_err(|e| e.to_string())?;
         let _ = keyring::Entry::new("MailSpace", id).and_then(|entry| entry.delete_credential());
         Ok(())
+    }
+
+    pub async fn revoke_google_account(&self, id: &str, purge: bool) -> Result<(), String> {
+        let account = self
+            .db()?
+            .account(id)
+            .map_err(|e| e.to_string())?
+            .ok_or("Account not found")?;
+        if account.auth_type != AuthType::Google {
+            return Err("This account does not use Google OAuth.".into());
+        }
+        let stored = keyring::Entry::new("MailSpace", id)
+            .map_err(|_| "Secure credential storage is unavailable.")?
+            .get_password().map_err(|_| "Google authorization is unavailable. Revoke access from your Google account settings.")?;
+        let credential: google::GoogleCredential = serde_json::from_str(&stored).map_err(|_| {
+            "Google authorization is damaged. Revoke access from your Google account settings."
+        })?;
+        google::revoke_refresh_token(&credential).await?;
+        self.delete_account(id, purge)
     }
 
     pub async fn reconnect_account(&self, id: &str, password: &str) -> Result<(), String> {
@@ -266,7 +451,14 @@ impl MailService {
         if account.auth_type != AuthType::Google || !account.email.eq_ignore_ascii_case(email) {
             return Err("Choose the same Google account to reconnect.".into());
         }
-        imap::test_connection(&account, access_token).await?;
+        if account.host == "gmail.googleapis.com" {
+            let profile = gmail::GmailProvider::new()?.profile(access_token).await?;
+            if !profile.email_address.eq_ignore_ascii_case(email) {
+                return Err("The Google account does not match the Gmail account.".into());
+            }
+        } else {
+            imap::test_connection(&account, access_token).await?;
+        }
         let stored = serde_json::to_string(&credential)
             .map_err(|_| "Could not save Google authorization.")?;
         keyring::Entry::new("MailSpace", id)
@@ -294,6 +486,9 @@ impl MailService {
             .ok_or("Account not found")?;
         if !account.enabled {
             return Err("Reconnect this account before editing messages.".into());
+        }
+        if account.auth_type == AuthType::Google && account.host == "gmail.googleapis.com" {
+            return Err("Gmail is connected with read-only access. Changing server flags requires a broader permission.".into());
         }
         let password = access_secret(&account).await?;
         imap::set_flag(&account, &password, &summary, validity, flag, enabled).await?;

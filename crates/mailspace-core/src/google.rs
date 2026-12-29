@@ -181,6 +181,20 @@ pub async fn refresh_access_token(credential: &GoogleCredential) -> Result<Strin
     Ok(tokens.access_token)
 }
 
+pub async fn revoke_refresh_token(credential: &GoogleCredential) -> Result<(), String> {
+    let response = http_client()?
+        .post("https://oauth2.googleapis.com/revoke")
+        .form(&[("token", credential.refresh_token.as_str())])
+        .send()
+        .await
+        .map_err(|_| "Could not reach Google's revocation service.")?;
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        Err("Google did not confirm revocation. Check your connection and try again.".into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,7 +1,10 @@
 use mailspace_core::{
     discovery::{DiscoveryResult, MailServerDiscovery},
     google::{self, GoogleCredential},
-    model::{Account, MessageDetail, MessageFilter, MessageSummary, NewAccount},
+    model::{
+        Account, GmailLabel, MessageDetail, MessageFilter, MessageSummary, NewAccount,
+        SecurityStatus,
+    },
     MailService,
 };
 use std::{collections::HashMap, time::Duration};
@@ -160,6 +163,55 @@ async fn messages(
     state.0.messages(&filter)
 }
 #[tauri::command]
+async fn gmail_labels(
+    account_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<GmailLabel>, String> {
+    state.0.gmail_labels(&account_id)
+}
+#[tauri::command]
+fn security_status(state: tauri::State<'_, AppState>) -> Result<SecurityStatus, String> {
+    let mut status = state.0.security_status()?;
+    status.app_version = env!("CARGO_PKG_VERSION").into();
+    Ok(status)
+}
+#[tauri::command]
+fn set_cache_policy(
+    enabled: bool,
+    days: u32,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    state.0.set_cache_policy(enabled, days)
+}
+#[tauri::command]
+fn clear_content_cache(
+    account_id: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    state.0.clear_content_cache(account_id.as_deref())
+}
+#[tauri::command]
+async fn revoke_google_account(
+    id: String,
+    purge: bool,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    state.0.revoke_google_account(&id, purge).await
+}
+#[tauri::command]
+fn open_external_url(address: String) -> Result<(), String> {
+    let url = Url::parse(&address).map_err(|_| "Invalid external link.")?;
+    if !matches!(url.scheme(), "https" | "http")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || address.len() > 4096
+    {
+        return Err("This link cannot be opened safely.".into());
+    }
+    webbrowser::open(url.as_str()).map_err(|_| "Could not open the system browser.".into())
+}
+#[tauri::command]
 async fn add_account(
     input: NewAccount,
     state: tauri::State<'_, AppState>,
@@ -261,6 +313,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             accounts,
             messages,
+            gmail_labels,
+            security_status,
+            set_cache_policy,
+            clear_content_cache,
+            revoke_google_account,
+            open_external_url,
             add_account,
             discover_provider,
             cancel_discovery,

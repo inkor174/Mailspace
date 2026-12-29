@@ -340,6 +340,114 @@ pub async fn fetch_message(
     Ok((detail, payloads))
 }
 
+pub async fn fetch_raw_message(
+    account: &Account,
+    secret: &str,
+    summary: &MessageSummary,
+) -> Result<Vec<u8>, String> {
+    let mut session = connect(account, secret).await?;
+    session
+        .select(&summary.mailbox)
+        .await
+        .map_err(network_error)?;
+    let stream = session
+        .uid_fetch(summary.uid.to_string(), "BODY.PEEK[]")
+        .await
+        .map_err(network_error)?;
+    let fetched = stream
+        .try_collect::<Vec<_>>()
+        .await
+        .map_err(network_error)?;
+    let raw = fetched
+        .first()
+        .and_then(|item| item.body())
+        .ok_or_else(|| "Message is no longer available on the server.".to_string())?;
+    if raw.len() > 20 * 1024 * 1024 {
+        return Err("This message exceeds MailSpace's 20 MB safe viewing limit.".into());
+    }
+    let bytes = raw.to_vec();
+    let _ = session.logout().await;
+    Ok(bytes)
+}
+
+pub fn parse_raw_message(
+    summary: MessageSummary,
+    raw: &[u8],
+) -> Result<(MessageDetail, Vec<Vec<u8>>), String> {
+    if raw.len() > 20 * 1024 * 1024 {
+        return Err("This message exceeds MailSpace's 20 MB safe viewing limit.".into());
+    }
+    let parsed = mailparse::parse_mail(raw).map_err(network_error)?;
+    let mut text = String::new();
+    let mut html = None;
+    let mut attachments = Vec::new();
+    let mut payloads = Vec::new();
+    fn walk(
+        part: &mailparse::ParsedMail,
+        depth: usize,
+        count: &mut usize,
+        text: &mut String,
+        html: &mut Option<String>,
+        attachments: &mut Vec<Attachment>,
+        payloads: &mut Vec<Vec<u8>>,
+    ) -> Result<(), String> {
+        *count += 1;
+        if depth > 32 || *count > 200 {
+            return Err("This message has too many nested MIME parts to display safely.".into());
+        }
+        if !part.subparts.is_empty() {
+            for child in &part.subparts {
+                walk(child, depth + 1, count, text, html, attachments, payloads)?;
+            }
+            return Ok(());
+        }
+        let disposition = part.get_content_disposition();
+        let filename = disposition
+            .params
+            .get("filename")
+            .cloned()
+            .or_else(|| part.ctype.params.get("name").cloned());
+        if filename.is_some() || disposition.disposition == mailparse::DispositionType::Attachment {
+            let bytes = part.get_body_raw().unwrap_or_default();
+            let index = attachments.len();
+            attachments.push(Attachment {
+                index,
+                filename: safe_filename(&filename.unwrap_or_default(), index),
+                mime_type: part.ctype.mimetype.clone(),
+                size: bytes.len(),
+            });
+            payloads.push(bytes);
+        } else if part.ctype.mimetype.eq_ignore_ascii_case("text/plain") && text.is_empty() {
+            *text = part.get_body().unwrap_or_default();
+        } else if part.ctype.mimetype.eq_ignore_ascii_case("text/html") && html.is_none() {
+            *html = part.get_body().ok();
+        }
+        Ok(())
+    }
+    let mut count = 0;
+    walk(
+        &parsed,
+        0,
+        &mut count,
+        &mut text,
+        &mut html,
+        &mut attachments,
+        &mut payloads,
+    )?;
+    Ok((
+        MessageDetail {
+            summary,
+            from: parsed.headers.get_first_value("From").unwrap_or_default(),
+            to: parsed.headers.get_first_value("To").unwrap_or_default(),
+            text,
+            html,
+            attachments,
+            headers: String::from_utf8_lossy(parsed.get_headers().get_raw_bytes()).into_owned(),
+        },
+        payloads,
+    ))
+}
+
 pub async fn set_flag(
     account: &Account,
     password: &str,

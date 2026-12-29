@@ -86,10 +86,40 @@ pub struct MessageDetail {
 #[serde(rename_all = "camelCase")]
 pub struct MessageFilter {
     pub account_id: Option<String>,
+    pub label_id: Option<String>,
     pub unread_only: bool,
     pub attachments_only: bool,
     pub flagged_only: bool,
     pub query: Option<String>,
     pub limit: Option<u32>,
     pub offset: Option<u32>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GmailLabel {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecurityStatus {
+    pub database_encrypted: bool,
+    pub credential_store: String,
+    pub content_cache_enabled: bool,
+    pub retention_days: u32,
+    pub telemetry_enabled: bool,
+    pub update_signature_verified: bool,
+    pub app_version: String,
+    pub gmail_scope: String,
+    pub accounts: Vec<AccountSecurity>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSecurity {
+    pub id: String,
+    pub email: String,
+    pub method: String,
 }

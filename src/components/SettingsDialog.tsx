@@ -1,6 +1,7 @@
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Select, Switch } from '@fluentui/react-components';
 import { useUiStore } from '../lib/uiStore';
 import { ProviderSettings } from './ProviderSettings';
+import { SecurityPrivacyCenter } from './SecurityPrivacyCenter';
 
 export function SettingsDialog({ open, close }: { open: boolean; close: () => void }) {
   const dark = useUiStore(s => s.dark);
@@ -29,9 +30,7 @@ export function SettingsDialog({ open, close }: { open: boolean; close: () => vo
           </Field>
           <p>MailSpace finds IMAP settings automatically. You can review or enter a server in Advanced settings when adding an account.</p>
         </section>
-        <section><h3>Security</h3>
-          <p>Passwords and Google refresh tokens are saved in the Windows credential store. Remote images in HTML mail are blocked.</p>
-        </section>
+        <SecurityPrivacyCenter />
         <ProviderSettings />
       </DialogContent>
       <DialogActions><Button appearance="primary" onClick={close}>Done</Button></DialogActions>

@@ -17,31 +17,51 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : S
 export default function App({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }) {
   const queryClient=useQueryClient();
   const [view,setView]=useState<View>('all'); const [accountId,setAccountId]=useState<string>();
+  const [labelId,setLabelId]=useState<string>();
   const [search,setSearch]=useState(''); const [selected,setSelected]=useState<number>(); const [addOpen,setAddOpen]=useState(false); const [settingsOpen,setSettingsOpen]=useState(false);
   const [deleteId,setDeleteId]=useState<string>(); const [reconnectId,setReconnectId]=useState<string>(); const [reconnectPassword,setReconnectPassword]=useState(''); const [purge,setPurge]=useState(false); const [headers,setHeaders]=useState(false);
+  const [externalLink,setExternalLink]=useState<{url:string;host:string}>();
   const leftOpen=useUiStore(s=>s.leftOpen); const setLeftOpen=useUiStore(s=>s.setLeftOpen);
   const rightOpen=useUiStore(s=>s.rightOpen); const setRightOpen=useUiStore(s=>s.setRightOpen);
   const syncLimit=useUiStore(s=>s.syncLimit);
   const [offset,setOffset]=useState(0);
   const accounts=useQuery({queryKey:['accounts'],queryFn:api.accounts,enabled:isDesktop});
+  const selectedAccount=accounts.data?.find(account=>account.id===accountId);
+  const gmailLabels=useQuery({queryKey:['gmail-labels',accountId],queryFn:()=>api.gmailLabels(accountId!),enabled:isDesktop&&!!accountId&&selectedAccount?.authType==='google'});
   useEffect(() => { accounts.data?.forEach(account => { void updateProviderInBackground(account.email); }); }, [accounts.data]);
-  const filter:Filter=useMemo(() => ({accountId,unreadOnly:view==='unread',attachmentsOnly:view==='attachments',flaggedOnly:view==='flagged',query:search,limit:50,offset}),[accountId,view,search,offset]);
+  const filter:Filter=useMemo(() => ({accountId,labelId,unreadOnly:view==='unread',attachmentsOnly:view==='attachments',flaggedOnly:view==='flagged',query:search,limit:50,offset}),[accountId,labelId,view,search,offset]);
   const messages=useQuery({queryKey:['messages',filter],queryFn:()=>api.messages(filter),enabled:isDesktop});
   const detail=useQuery({queryKey:['detail',selected],queryFn:()=>api.messageDetail(selected!),enabled:isDesktop && !!selected});
-  const refresh=async()=>{ await Promise.all([queryClient.invalidateQueries({queryKey:['accounts']}),queryClient.invalidateQueries({queryKey:['messages']})]); };
+  const canChangeFlags=!!accounts.data?.find(a=>a.id===detail.data?.summary.accountId&&a.enabled&&a.authType!=='google');
+  const refresh=async()=>{ await Promise.all([queryClient.invalidateQueries({queryKey:['accounts']}),queryClient.invalidateQueries({queryKey:['messages']}),queryClient.invalidateQueries({queryKey:['gmail-labels']})]); };
   const sync=useMutation({mutationFn:async(id:string)=>api.syncAccount(id,syncLimit),onSuccess:refresh});
   const remove=useMutation({mutationFn:async()=>api.deleteAccount(deleteId!,purge),onSuccess:()=>{setDeleteId(undefined);setSelected(undefined);refresh();}});
   const reconnect=useMutation({mutationFn:async()=>api.reconnectAccount(reconnectId!,reconnectPassword),onSuccess:()=>{const id=reconnectId!;setReconnectId(undefined);setReconnectPassword('');refresh();sync.mutate(id);}});
   const googleReconnect=useMutation({mutationFn:api.reconnectGoogleAccount,onSuccess:(_,id)=>{refresh();sync.mutate(id);}});
   const attachment=useMutation({mutationFn:async(index:number)=>api.attachment(selected!,index),onSuccess:([filename,mime,encoded])=>downloadAttachment(filename,mime,encoded)});
+  const openLink=useMutation({mutationFn:api.openExternalUrl,onSuccess:()=>setExternalLink(undefined)});
   const flagUpdate=useMutation({mutationFn:async(args:{flag:'seen'|'flagged';enabled:boolean})=>api.setMessageFlag(selected!,args.flag,args.enabled),onSuccess:()=>{refresh();queryClient.invalidateQueries({queryKey:['detail',selected]});}});
-  const chooseView=(next:View)=>{setView(next);setAccountId(undefined);setOffset(0);setSelected(undefined);};
-  const chooseAccount=(id:string)=>{setView('all');setAccountId(id);setOffset(0);setSelected(undefined);};
+  const chooseView=(next:View)=>{setView(next);setAccountId(undefined);setLabelId(undefined);setOffset(0);setSelected(undefined);};
+  const chooseAccount=(id:string)=>{setView('all');setAccountId(id);setLabelId(undefined);setOffset(0);setSelected(undefined);};
+  const chooseLabel=(id:string)=>{setLabelId(id);setOffset(0);setSelected(undefined);};
   const unreadTotal=accounts.data?.reduce((sum,a)=>sum+a.unread,0) ?? 0;
   const items=messages.data ?? [];
   const selectRelative=(step:number)=>{const index=items.findIndex(m=>m.id===selected);const next=items[index+step];if(next)setSelected(next.id);};
-  const safeHtml=detail.data?.html ? DOMPurify.sanitize(detail.data.html,{USE_PROFILES:{html:true},FORBID_TAGS:['img','video','audio','iframe','form','script','svg','object','embed'],FORBID_ATTR:['srcset','style']}) : '';
-  const documentHtml=`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><style>body{font:14px/1.6 Segoe UI, sans-serif;color:#243044;padding:8px}a{color:#2767ad}</style>${safeHtml}`;
+  const mailHtml=useMemo(()=>{
+    if(!detail.data?.html)return {html:'',links:[] as Array<{url:string;host:string}>};
+    const clean=DOMPurify.sanitize(detail.data.html,{USE_PROFILES:{html:true},FORBID_TAGS:['img','video','audio','iframe','form','script','svg','object','embed','style','link','meta','base'],FORBID_ATTR:['srcset','style','background','src']});
+    const document=new DOMParser().parseFromString(clean,'text/html');
+    const links:Array<{url:string;host:string}>=[];
+    document.querySelectorAll('a').forEach(anchor=>{
+      const address=anchor.getAttribute('href'); anchor.removeAttribute('href');
+      if(!address)return;
+      try{const url=new URL(address);if(!['http:','https:'].includes(url.protocol)||url.username||url.password||!url.hostname)return;
+        links.push({url:url.href,host:url.hostname});anchor.append(` [${url.hostname}]`);
+      }catch{ /* Ignore relative and unsafe links. */ }
+    });
+    return {html:document.body.innerHTML,links:links.slice(0,30)};
+  },[detail.data?.html]);
+  const documentHtml=`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><style>body{font:14px/1.6 Segoe UI, sans-serif;color:#243044;padding:8px}</style>${mailHtml.html}`;
 
   return <div className="app-shell">
     <div className="titlebar"><img className="brand-mark" src={brandIcon} alt=""/><strong>MailSpace</strong><span className="tagline">All your mail, one workspace</span><div className="title-actions"><Button icon={<Settings24Regular/>} appearance="subtle" aria-label="Settings" onClick={()=>setSettingsOpen(true)}/><Button icon={dark?<WeatherSunny24Regular/>:<WeatherMoon24Regular/>} appearance="subtle" aria-label="Toggle theme" onClick={toggleTheme}/></div></div>
@@ -60,10 +80,11 @@ export default function App({ dark, toggleTheme }: { dark: boolean; toggleTheme:
           <button className="account-select" onClick={()=>chooseAccount(a.id)}><span className="account-avatar">{a.email.slice(0,1).toUpperCase()}</span><span className="account-copy"><strong>{a.name}</strong><small>{a.email}</small></span><span className={`status-dot ${a.status}`}/></button>
           <div className="account-actions"><Button size="small" appearance="subtle" icon={<ArrowSync24Regular/>} aria-label={a.enabled&&a.status!=='error'?`Sync ${a.email}`:`Reconnect ${a.email}`} onClick={()=>a.authType==='google'&&(!a.enabled||a.status==='error')?googleReconnect.mutate(a.id):a.enabled?sync.mutate(a.id):setReconnectId(a.id)} disabled={sync.isPending||googleReconnect.isPending}/><Button size="small" appearance="subtle" icon={<Delete24Regular/>} aria-label={`Remove ${a.email}`} onClick={()=>setDeleteId(a.id)}/></div>
         </div>)}</div>
+        {selectedAccount?.authType==='google'&&<><div className="section-label">GMAIL LABELS</div><nav aria-label="Gmail labels" className="nav-group">{gmailLabels.data?.map(label=><button key={label.id} className={`nav-item ${labelId===label.id?'active':''}`} onClick={()=>chooseLabel(label.id)}>{label.name}</button>)}</nav></>}
         <button className="sidebar-footer" onClick={()=>setSettingsOpen(true)}><Settings24Regular/> Settings</button>
       </aside>}
       <section className="list-panel">
-        <div className="list-head"><div className="heading-line">{!leftOpen&&<Button appearance="subtle" icon={<ChevronRight24Regular/>} aria-label="Show navigation" onClick={()=>setLeftOpen(true)}/>}<div><div className="eyebrow">YOUR MAIL</div><h1>{accountId ? accounts.data?.find(a=>a.id===accountId)?.name : view==='all'?'All inboxes':view[0].toUpperCase()+view.slice(1)}</h1></div></div><Button appearance="subtle" icon={<ArrowSync24Regular/>} aria-label="Sync all accounts" onClick={()=>accounts.data?.filter(a=>a.enabled).forEach(a=>sync.mutate(a.id))} disabled={!accounts.data?.length||sync.isPending}/></div>
+        <div className="list-head"><div className="heading-line">{!leftOpen&&<Button appearance="subtle" icon={<ChevronRight24Regular/>} aria-label="Show navigation" onClick={()=>setLeftOpen(true)}/>}<div><div className="eyebrow">YOUR MAIL</div><h1>{labelId ? gmailLabels.data?.find(label=>label.id===labelId)?.name : accountId ? selectedAccount?.name : view==='all'?'All inboxes':view[0].toUpperCase()+view.slice(1)}</h1></div></div><Button appearance="subtle" icon={<ArrowSync24Regular/>} aria-label="Sync all accounts" onClick={()=>accounts.data?.filter(a=>a.enabled).forEach(a=>sync.mutate(a.id))} disabled={!accounts.data?.length||sync.isPending}/></div>
         <div className="search-box"><Search24Regular/><Input appearance="underline" placeholder="Search sender or subject" value={search} onChange={(_,d)=>{setSearch(d.value);setOffset(0)}} aria-label="Search mail"/></div>
         {!isDesktop && <div className="notice">Open MailSpace as a desktop app to connect and read IMAP accounts.</div>}
         {sync.isError&&<div className="notice error" role="alert">{errorText(sync.error)}</div>}
@@ -77,9 +98,9 @@ export default function App({ dark, toggleTheme }: { dark: boolean; toggleTheme:
       {rightOpen&&<main className="reader-panel">{selected ? <>{detail.isLoading?<div className="centered"><Spinner label="Loading message"/></div>:detail.isError?<div className="notice error" role="alert">{errorText(detail.error)}</div>:detail.data&&<>
         <div className="reader-toolbar"><span>MESSAGE</span><div><Button appearance="subtle" icon={<ChevronLeft24Regular/>} aria-label="Previous message" onClick={()=>selectRelative(-1)}/><Button appearance="subtle" icon={<ChevronRight24Regular/>} aria-label="Next message" onClick={()=>selectRelative(1)}/><Button appearance="subtle" icon={<ChevronRight24Regular/>} aria-label="Hide reader" onClick={()=>setRightOpen(false)}/></div></div>
         <div className="reader-content"><h2>{detail.data.summary.subject||'(no subject)'}</h2><div className="sender-card"><span className="sender-avatar large">{detail.data.from.slice(0,1).toUpperCase()}</span><div><strong>{detail.data.from}</strong><small>To: {detail.data.to}</small></div><time>{dateLabel(detail.data.summary.date)}</time></div>
-          <div className="reader-quick-actions"><Button size="small" appearance="subtle" disabled={flagUpdate.isPending||!accounts.data?.find(a=>a.id===detail.data?.summary.accountId)?.enabled} onClick={()=>flagUpdate.mutate({flag:'seen',enabled:!detail.data!.summary.isRead})}>{detail.data.summary.isRead?'Mark unread':'Mark read'}</Button><Button size="small" appearance="subtle" icon={<Star24Regular/>} disabled={flagUpdate.isPending||!accounts.data?.find(a=>a.id===detail.data?.summary.accountId)?.enabled} onClick={()=>flagUpdate.mutate({flag:'flagged',enabled:!detail.data!.summary.flagged})}>{detail.data.summary.flagged?'Unflag':'Flag'}</Button></div>
+          <div className="reader-quick-actions"><Button size="small" appearance="subtle" disabled={flagUpdate.isPending||!canChangeFlags} onClick={()=>flagUpdate.mutate({flag:'seen',enabled:!detail.data!.summary.isRead})}>{detail.data.summary.isRead?'Mark unread':'Mark read'}</Button><Button size="small" appearance="subtle" icon={<Star24Regular/>} disabled={flagUpdate.isPending||!canChangeFlags} onClick={()=>flagUpdate.mutate({flag:'flagged',enabled:!detail.data!.summary.flagged})}>{detail.data.summary.flagged?'Unflag':'Flag'}</Button>{!canChangeFlags&&accounts.data?.find(a=>a.id===detail.data?.summary.accountId)?.authType==='google'&&<small>Gmail is connected with read-only access.</small>}</div>
           {flagUpdate.isError&&<p className="error" role="alert">{errorText(flagUpdate.error)}</p>}
-          {detail.data.html?<iframe title="Sanitized email body" sandbox="" referrerPolicy="no-referrer" srcDoc={documentHtml} className="email-frame"/>:<div className="plain-body">{detail.data.text||'This message has no readable text body.'}</div>}
+          {detail.data.html?<><iframe title="Sanitized email body" sandbox="" referrerPolicy="no-referrer" srcDoc={documentHtml} className="email-frame"/>{mailHtml.links.length>0&&<div className="external-links"><strong>Links in this message</strong>{mailHtml.links.map((link,index)=><Button key={`${link.url}-${index}`} size="small" onClick={()=>setExternalLink(link)}>{link.host}</Button>)}</div>}</>:<div className="plain-body">{detail.data.text||'This message has no readable text body.'}</div>}
           {!!detail.data.attachments.length&&<div className="attachments"><h3>Attachments ({detail.data.attachments.length})</h3>{detail.data.attachments.map(file=><button key={file.index} onClick={()=>attachment.mutate(file.index)} disabled={attachment.isPending}><Attach24Regular/><span>{file.filename}<small>{Math.round(file.size/1024)} KB</small></span><span>Download</span></button>)}</div>}
           <Button appearance="subtle" onClick={()=>setHeaders(!headers)}>{headers?'Hide':'Show'} technical headers</Button>{headers&&<pre className="headers">{detail.data.headers}</pre>}
         </div></>}</>:<div className="reader-empty"><div className="reader-art"><Mail24Regular/></div><h2>Nothing selected</h2><p>Choose an email to read it here.</p><Button appearance="subtle" onClick={()=>setRightOpen(false)}>Hide reading pane</Button></div>}</main>}
@@ -89,5 +110,6 @@ export default function App({ dark, toggleTheme }: { dark: boolean; toggleTheme:
     <SettingsDialog open={settingsOpen} close={()=>setSettingsOpen(false)}/>
     <Dialog open={!!deleteId} onOpenChange={(_,d)=>{if(!d.open)setDeleteId(undefined)}}><DialogSurface><DialogBody><DialogTitle>{purge?'Delete account?':'Disconnect account?'}</DialogTitle><DialogContent><p>{purge?'The account and its local messages will be deleted.':'The connection and saved credential will be removed. Cached message listings remain available.'}</p><Switch checked={purge} onChange={(_,d)=>setPurge(d.checked)} label="Also delete locally saved mail"/>{remove.isError&&<p className="error">{errorText(remove.error)}</p>}</DialogContent><DialogActions><Button onClick={()=>setDeleteId(undefined)}>Cancel</Button><Button appearance="primary" onClick={()=>remove.mutate()} disabled={remove.isPending}>{purge?'Delete':'Disconnect'}</Button></DialogActions></DialogBody></DialogSurface></Dialog>
     <Dialog open={!!reconnectId} onOpenChange={(_,d)=>{if(!d.open)setReconnectId(undefined)}}><DialogSurface><DialogBody><DialogTitle>Reconnect account</DialogTitle><DialogContent className="form-grid"><p className="muted">Enter the password or app password for this mailbox.</p><Field label="Password" required><Input type="password" value={reconnectPassword} onChange={(_,d)=>setReconnectPassword(d.value)}/></Field>{reconnect.isError&&<p className="error" role="alert">{errorText(reconnect.error)}</p>}</DialogContent><DialogActions><Button onClick={()=>setReconnectId(undefined)}>Cancel</Button><Button appearance="primary" disabled={reconnect.isPending||!reconnectPassword} onClick={()=>reconnect.mutate()}>Reconnect</Button></DialogActions></DialogBody></DialogSurface></Dialog>
+    <Dialog open={!!externalLink} onOpenChange={(_,d)=>{if(!d.open)setExternalLink(undefined)}}><DialogSurface><DialogBody><DialogTitle>Open external link?</DialogTitle><DialogContent><p>This link opens in your browser. Check the destination before continuing.</p><p><strong>Domain:</strong> {externalLink?.host}</p><p className="external-url">{externalLink?.url}</p>{openLink.isError&&<p className="error" role="alert">{errorText(openLink.error)}</p>}</DialogContent><DialogActions><Button onClick={()=>setExternalLink(undefined)}>Cancel</Button><Button appearance="primary" disabled={openLink.isPending} onClick={()=>externalLink&&openLink.mutate(externalLink.url)}>Open in browser</Button></DialogActions></DialogBody></DialogSurface></Dialog>
   </div>;
 }
