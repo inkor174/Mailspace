@@ -279,10 +279,14 @@ pub fn parse_autodiscover(xml: &str, domain: &str) -> Option<DiscoveryResult> {
         if child_text(protocol, "Type").is_none_or(|value| value.trim() != "IMAP") {
             continue;
         }
-        let Some(host) = child_text(protocol, "Server").map(|value| value.trim().to_ascii_lowercase()) else {
+        let Some(host) =
+            child_text(protocol, "Server").map(|value| value.trim().to_ascii_lowercase())
+        else {
             continue;
         };
-        let Some(port) = child_text(protocol, "Port").and_then(|value| value.trim().parse::<u16>().ok()) else {
+        let Some(port) =
+            child_text(protocol, "Port").and_then(|value| value.trim().parse::<u16>().ok())
+        else {
             continue;
         };
         if !valid_domain(&host) || port == 0 {

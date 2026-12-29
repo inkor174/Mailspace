@@ -12,12 +12,21 @@ use tokio::{
     sync::{oneshot, Mutex},
 };
 use url::Url;
-struct AppState(MailService, MailServerDiscovery, Mutex<HashMap<String, oneshot::Sender<()>>>);
+struct AppState(
+    MailService,
+    MailServerDiscovery,
+    Mutex<HashMap<String, oneshot::Sender<()>>>,
+);
 
 #[tauri::command]
 fn google_oauth_available() -> bool {
+    !google_client_id().is_empty()
+}
+
+fn google_client_id() -> &'static str {
     option_env!("MAILSPACE_GOOGLE_CLIENT_ID")
-        .is_some_and(|id| !id.trim().is_empty())
+        .unwrap_or(include_str!("../google-client-id.txt"))
+        .trim()
 }
 
 #[tauri::command]
@@ -46,7 +55,10 @@ async fn discover_provider(
 }
 
 #[tauri::command]
-async fn cancel_discovery(request_id: String, state: tauri::State<'_, AppState>) -> Result<(), String> {
+async fn cancel_discovery(
+    request_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
     if let Some(sender) = state.2.lock().await.remove(&request_id) {
         let _ = sender.send(());
     }
@@ -59,10 +71,10 @@ async fn clear_discovery_cache(state: tauri::State<'_, AppState>) -> Result<(), 
     Ok(())
 }
 
-async fn google_authorization() -> Result<(String, String, GoogleCredential), String> {
-    let client_id = option_env!("MAILSPACE_GOOGLE_CLIENT_ID")
-        .unwrap_or("")
-        .trim();
+async fn google_authorization(
+    expected_email: Option<&str>,
+) -> Result<(String, String, GoogleCredential), String> {
+    let client_id = google_client_id();
     if client_id.is_empty() {
         return Err("Google sign-in is not configured in this MailSpace build.".into());
     }
@@ -76,11 +88,14 @@ async fn google_authorization() -> Result<(String, String, GoogleCredential), St
     let redirect_uri = format!("http://127.0.0.1:{port}/oauth2callback");
     let verifier = google::nonce();
     let state = google::nonce();
+    let oidc_nonce = google::nonce();
     let url = google::authorization_url(
         client_id,
         &redirect_uri,
         &state,
         &google::challenge(&verifier),
+        &oidc_nonce,
+        expected_email,
     );
     webbrowser::open(&url)
         .map_err(|_| "Could not open the system browser for Google sign-in.".to_string())?;
@@ -88,13 +103,23 @@ async fn google_authorization() -> Result<(String, String, GoogleCredential), St
     let code = tokio::time::timeout(Duration::from_secs(180), async {
         loop {
             let (mut stream, _) = listener.accept().await.map_err(|_| "Google sign-in callback failed.")?;
-            let mut request = [0u8; 8192];
-            let size = stream.read(&mut request).await.map_err(|_| "Google sign-in callback failed.")?;
-            let line = String::from_utf8_lossy(&request[..size]);
+            let mut request = Vec::new();
+            let read_result = tokio::time::timeout(Duration::from_secs(5), async {
+                while request.len() < 8192 && !request.contains(&b'\n') {
+                    let mut chunk = [0u8; 512];
+                    let size = stream.read(&mut chunk).await.map_err(|_| "Google sign-in callback failed.")?;
+                    if size == 0 { break; }
+                    request.extend_from_slice(&chunk[..size]);
+                }
+                Ok::<(), String>(())
+            }).await;
+            if !matches!(read_result, Ok(Ok(()))) { continue; }
+            let line = String::from_utf8_lossy(&request);
             let path = line.lines().next().and_then(|line| line.strip_prefix("GET "))
-                .and_then(|line| line.split_whitespace().next());
+                .and_then(|line| line.split_whitespace().next()).filter(|path| path.starts_with('/'));
             let callback = path.and_then(|path| Url::parse(&format!("http://127.0.0.1:{port}{path}")).ok());
             let valid = callback.as_ref().is_some_and(|url| url.path() == "/oauth2callback" &&
+                url.query_pairs().filter(|(key, _)| key == "state").count() == 1 &&
                 url.query_pairs().any(|(key, value)| key == "state" && value == state));
             if !valid {
                 let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
@@ -102,7 +127,9 @@ async fn google_authorization() -> Result<(String, String, GoogleCredential), St
             }
             let callback = callback.expect("validated callback");
             let parameters = callback.query_pairs().collect::<std::collections::HashMap<_, _>>();
-            let code = parameters.get("code").map(|value| value.to_string());
+            let code = if callback.query_pairs().filter(|(key, _)| key == "code").count() == 1 {
+                parameters.get("code").map(|value| value.to_string())
+            } else { None };
             let error = parameters.get("error").map(|value| value.to_string());
             let body = if code.is_some() { "Google sign-in returned to MailSpace. You can close this tab." }
                 else { "Google sign-in was cancelled. You can close this tab." };
@@ -113,9 +140,11 @@ async fn google_authorization() -> Result<(String, String, GoogleCredential), St
         }
     }).await.map_err(|_| "Google sign-in timed out. Try again.".to_string())??;
 
-    let (access_token, credential) =
-        google::exchange_code(client_id, &code, &verifier, &redirect_uri).await?;
-    let email = google::authorized_email(&access_token).await?;
+    let (email, access_token, credential) =
+        google::exchange_code(client_id, &code, &verifier, &redirect_uri, &oidc_nonce).await?;
+    if expected_email.is_some_and(|expected| !email.eq_ignore_ascii_case(expected)) {
+        return Err("The selected Google account does not match the entered email address.".into());
+    }
     Ok((email, access_token, credential))
 }
 
@@ -138,8 +167,11 @@ async fn add_account(
     state.0.add_account(input).await
 }
 #[tauri::command]
-async fn add_google_account(state: tauri::State<'_, AppState>) -> Result<Account, String> {
-    let (email, access_token, credential) = google_authorization().await?;
+async fn add_google_account(
+    expected_email: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<Account, String> {
+    let (email, access_token, credential) = google_authorization(expected_email.as_deref()).await?;
     state
         .0
         .add_google_account(email, credential, &access_token)
@@ -150,7 +182,14 @@ async fn reconnect_google_account(
     id: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
-    let (email, access_token, credential) = google_authorization().await?;
+    let expected = state
+        .0
+        .accounts()?
+        .into_iter()
+        .find(|account| account.id == id)
+        .ok_or("Account not found.")?
+        .email;
+    let (email, access_token, credential) = google_authorization(Some(&expected)).await?;
     state
         .0
         .reconnect_google_account(&id, &email, credential, &access_token)
@@ -212,7 +251,11 @@ pub fn run() {
             std::fs::create_dir_all(&path)?;
             let service =
                 MailService::open(&path.join("mailspace.db")).map_err(std::io::Error::other)?;
-            app.manage(AppState(service, MailServerDiscovery::default(), Mutex::new(HashMap::new())));
+            app.manage(AppState(
+                service,
+                MailServerDiscovery::default(),
+                Mutex::new(HashMap::new()),
+            ));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

@@ -3,6 +3,7 @@ pub mod google;
 pub mod imap;
 pub mod model;
 pub mod store;
+pub mod vault;
 
 use model::{
     Account, AuthType, Encryption, MessageDetail, MessageFilter, MessageSummary, NewAccount,
@@ -31,8 +32,9 @@ async fn access_secret(account: &Account) -> Result<String, String> {
 
 impl MailService {
     pub fn open(path: &Path) -> Result<Self, String> {
+        let key = vault::database_key(path)?;
         Ok(Self {
-            db: Mutex::new(Store::open(path).map_err(|e| e.to_string())?),
+            db: Mutex::new(Store::open_encrypted(path, &key)?),
         })
     }
     fn db(&self) -> Result<std::sync::MutexGuard<'_, Store>, String> {

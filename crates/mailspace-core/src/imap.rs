@@ -16,10 +16,14 @@ fn auth_error(error: impl std::fmt::Display) -> String {
     if detail.contains("imap disabled") || detail.contains("imap access is disabled") {
         "IMAP is disabled for this account. Enable IMAP in your provider settings.".into()
     } else if detail.contains("app password") || detail.contains("application-specific password") {
-        "This provider requires an app password. Create one in your account security settings.".into()
+        "This provider requires an app password. Create one in your account security settings."
+            .into()
     } else if detail.contains("oauth") || detail.contains("modern authentication") {
         "This provider requires OAuth2 sign-in. Password authentication is unavailable.".into()
-    } else if detail.contains("too many") || detail.contains("rate limit") || detail.contains("temporarily blocked") {
+    } else if detail.contains("too many")
+        || detail.contains("rate limit")
+        || detail.contains("temporarily blocked")
+    {
         "The provider is limiting sign-in attempts. Wait before trying again.".into()
     } else {
         "Authentication failed. Check the password or use an app password if your provider requires one.".into()
@@ -127,12 +131,24 @@ impl Authenticator for Xoauth2 {
 pub async fn connect(account: &Account, secret: &str) -> Result<ImapSession, String> {
     let client = client(account).await?;
     match account.auth_type {
-        AuthType::Password => client.login(&account.login_username, secret).await
+        AuthType::Password => client
+            .login(&account.login_username, secret)
+            .await
             .map_err(|(error, _)| auth_error(error)),
-        AuthType::Google => client.authenticate("XOAUTH2", Xoauth2 {
-            response: format!("user={}\x01auth=Bearer {}\x01\x01", account.login_username, secret).into_bytes(),
-            sent: false,
-        }).await.map_err(|_| "Google authorization failed. Sign in with Google again.".to_string()),
+        AuthType::Google => client
+            .authenticate(
+                "XOAUTH2",
+                Xoauth2 {
+                    response: format!(
+                        "user={}\x01auth=Bearer {}\x01\x01",
+                        account.login_username, secret
+                    )
+                    .into_bytes(),
+                    sent: false,
+                },
+            )
+            .await
+            .map_err(|_| "Google authorization failed. Sign in with Google again.".to_string()),
     }
 }
 
@@ -251,6 +267,9 @@ pub async fn fetch_message(
         .first()
         .and_then(|f| f.body())
         .ok_or_else(|| "Message is no longer available on the server.".to_string())?;
+    if raw.len() > 20 * 1024 * 1024 {
+        return Err("This message exceeds MailSpace's 20 MB safe viewing limit.".into());
+    }
     let parsed = mailparse::parse_mail(raw).map_err(network_error)?;
     let mut text = String::new();
     let mut html = None;
@@ -262,12 +281,18 @@ pub async fn fetch_message(
         html: &mut Option<String>,
         attachments: &mut Vec<Attachment>,
         payloads: &mut Vec<Vec<u8>>,
-    ) {
+        depth: usize,
+        count: &mut usize,
+    ) -> Result<(), String> {
+        *count += 1;
+        if depth > 32 || *count > 200 {
+            return Err("This message has too many nested MIME parts to display safely.".into());
+        }
         if !part.subparts.is_empty() {
             for child in &part.subparts {
-                walk(child, text, html, attachments, payloads);
+                walk(child, text, html, attachments, payloads, depth + 1, count)?;
             }
-            return;
+            return Ok(());
         }
         let disposition = part.get_content_disposition();
         let filename = disposition
@@ -290,14 +315,18 @@ pub async fn fetch_message(
         } else if part.ctype.mimetype.eq_ignore_ascii_case("text/html") && html.is_none() {
             *html = part.get_body().ok();
         }
+        Ok(())
     }
+    let mut part_count = 0;
     walk(
         &parsed,
         &mut text,
         &mut html,
         &mut attachments,
         &mut payloads,
-    );
+        0,
+        &mut part_count,
+    )?;
     let detail = MessageDetail {
         summary,
         from: parsed.headers.get_first_value("From").unwrap_or_default(),

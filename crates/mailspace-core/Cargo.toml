@@ -9,7 +9,7 @@ futures-util = "0.3"
 tokio = { version = "1", features = ["net", "time", "rt", "io-util", "sync"] }
 tokio-native-tls = "0.3"
 native-tls = "0.2"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
 keyring = { version = "3.6", features = ["windows-native", "apple-native", "sync-secret-service", "crypto-rust"] }
 mailparse = "0.16"
 serde = { version = "1", features = ["derive"] }
@@ -22,4 +22,6 @@ sha2 = "0.10"
 url = "2"
 hickory-resolver = "0.24.4"
 roxmltree = "0.20"
+jsonwebtoken = "9.3"
+getrandom = "0.2"
 

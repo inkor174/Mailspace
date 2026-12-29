@@ -1,15 +1,139 @@
 use crate::model::{Account, AuthType, Encryption, MessageFilter, MessageSummary};
 use rusqlite::{params, Connection, OptionalExtension};
-use std::path::Path;
+use std::{io::Read, path::Path};
+
+pub fn is_plaintext_database(path: &Path) -> Result<bool, String> {
+    let mut file = std::fs::File::open(path).map_err(|_| "Could not inspect the mail database.")?;
+    if file
+        .metadata()
+        .map_err(|_| "Could not inspect the mail database.")?
+        .len()
+        == 0
+    {
+        return Ok(true);
+    }
+    let mut header = [0u8; 16];
+    file.read_exact(&mut header)
+        .map_err(|_| "The mail database header is damaged.")?;
+    Ok(&header == b"SQLite format 3\0")
+}
+
+fn keyed_connection(path: &Path, key: &str) -> Result<Connection, String> {
+    if !crate::vault::valid_database_key(key) {
+        return Err("The mail database key is invalid.".into());
+    }
+    let conn = Connection::open(path).map_err(|_| "Could not open the mail database.")?;
+    conn.execute_batch(&format!(
+        "PRAGMA key = '{key}'; PRAGMA cipher_memory_security = ON;"
+    ))
+    .map_err(|_| "Could not unlock the mail database.")?;
+    conn.query_row("SELECT count(*) FROM sqlite_master", [], |row| {
+        row.get::<_, i64>(0)
+    })
+    .map_err(|_| {
+        "Could not unlock the encrypted mail database. Check the system credential store."
+    })?;
+    Ok(conn)
+}
+
+fn migrate_plaintext(path: &Path, key: &str) -> Result<(), String> {
+    let target = path.with_extension("encrypted-new");
+    let backup = path.with_extension("plaintext-backup");
+    if backup.exists() {
+        return Err(
+            "A previous mail database migration needs recovery before MailSpace can start.".into(),
+        );
+    }
+    if target.exists() {
+        std::fs::remove_file(&target)
+            .map_err(|_| "Could not remove an incomplete encrypted database.")?;
+    }
+    let source =
+        Connection::open(path).map_err(|_| "Could not open the existing mail database.")?;
+    source
+        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE;")
+        .map_err(|_| "Could not checkpoint the existing mail database.")?;
+    source
+        .execute(
+            "ATTACH DATABASE ?1 AS encrypted KEY ?2",
+            params![target.to_string_lossy(), key],
+        )
+        .map_err(|_| "Could not create an encrypted mail database.")?;
+    source
+        .execute_batch("SELECT sqlcipher_export('encrypted'); DETACH DATABASE encrypted;")
+        .map_err(|_| "Could not encrypt the existing mail database.")?;
+    drop(source);
+    let verified = keyed_connection(&target, key)?;
+    verified
+        .query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))
+        .and_then(|result| {
+            if result == "ok" {
+                Ok(())
+            } else {
+                Err(rusqlite::Error::InvalidQuery)
+            }
+        })
+        .map_err(|_| "The encrypted mail database failed integrity verification.")?;
+    drop(verified);
+    std::fs::rename(path, &backup)
+        .map_err(|_| "Could not preserve the original mail database during migration.")?;
+    if std::fs::rename(&target, path).is_err() {
+        let _ = std::fs::rename(&backup, path);
+        return Err(
+            "Could not finish the mail database migration; the original was restored.".into(),
+        );
+    }
+    for extension in ["db-wal", "db-shm"] {
+        let _ = std::fs::remove_file(path.with_extension(extension));
+    }
+    std::fs::remove_file(&backup).map_err(|_| {
+        "The encrypted database is ready, but the old plaintext copy could not be removed."
+    })?;
+    Ok(())
+}
 
 pub struct Store {
     conn: Connection,
 }
 
 impl Store {
+    pub fn open_encrypted(path: &Path, key: &str) -> Result<Self, String> {
+        let backup = path.with_extension("plaintext-backup");
+        if !path.exists() && backup.exists() {
+            std::fs::rename(&backup, path)
+                .map_err(|_| "Could not recover the mail database migration.")?;
+        }
+        if path.exists() && is_plaintext_database(path)? {
+            if std::fs::metadata(path)
+                .map_err(|_| "Could not inspect the mail database.")?
+                .len()
+                == 0
+            {
+                std::fs::remove_file(path)
+                    .map_err(|_| "Could not initialize the mail database.")?;
+            } else {
+                migrate_plaintext(path, key)?;
+            }
+        }
+        let conn = keyed_connection(path, key)?;
+        if backup.exists() {
+            std::fs::remove_file(backup)
+                .map_err(|_| "An old plaintext database copy could not be removed.")?;
+        }
+        conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA secure_delete=ON;")
+            .map_err(|_| "Could not configure encrypted mail storage.")?;
+        Self::from_connection(conn)
+            .map_err(|_| "Could not initialize the encrypted mail database.".into())
+    }
+
+    #[cfg(test)]
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         let conn = Connection::open(path)?;
-        conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;
+        Self::from_connection(conn)
+    }
+
+    fn from_connection(conn: Connection) -> rusqlite::Result<Self> {
+        conn.execute_batch("PRAGMA foreign_keys=ON;
             CREATE TABLE IF NOT EXISTS accounts (
                 id TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL,
                 host TEXT NOT NULL, port INTEGER NOT NULL, encryption TEXT NOT NULL,
@@ -283,15 +407,24 @@ mod tests {
     use super::*;
     #[test]
     fn migrates_existing_password_accounts() {
-        let path = std::env::temp_dir().join(format!("mailspace-migration-{}.db", uuid::Uuid::new_v4()));
+        let path =
+            std::env::temp_dir().join(format!("mailspace-migration-{}.db", uuid::Uuid::new_v4()));
         let legacy = Connection::open(&path).unwrap();
         legacy.execute_batch("CREATE TABLE accounts (id TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, encryption TEXT NOT NULL, enabled INTEGER NOT NULL, status TEXT NOT NULL, last_sync TEXT); INSERT INTO accounts VALUES ('old', 'old@example.com', 'Old', 'imap.example.com', 993, 'tls', 1, 'connected', NULL);").unwrap();
         drop(legacy);
-        let db = Store::open(&path).unwrap();
+        let key = "ab".repeat(32);
+        let db = Store::open_encrypted(&path, &key).unwrap();
         let account = db.account("old").unwrap().unwrap();
         assert_eq!(account.auth_type, AuthType::Password);
         assert_eq!(account.login_username, "old@example.com");
         drop(db);
+        assert!(!is_plaintext_database(&path).unwrap());
+        let reopened = Store::open_encrypted(&path, &key).unwrap();
+        assert_eq!(
+            reopened.account("old").unwrap().unwrap().login_username,
+            "old@example.com"
+        );
+        drop(reopened);
         let _ = std::fs::remove_file(&path);
     }
     #[test]
