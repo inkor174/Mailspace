@@ -1,5 +1,5 @@
 use futures_util::StreamExt;
-use hickory_resolver::TokioAsyncResolver;
+use hickory_resolver::TokioResolver;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -352,8 +352,10 @@ async fn ispdb_online(domain: &str) -> Option<DiscoveryResult> {
     parse_autoconfig(&xml, domain, "ispdb-online")
 }
 
-fn resolver() -> Option<TokioAsyncResolver> {
-    TokioAsyncResolver::tokio_from_system_conf().ok()
+fn resolver() -> Option<TokioResolver> {
+    TokioResolver::builder_tokio()
+        .ok()
+        .and_then(|builder| builder.build().ok())
 }
 
 async fn dns_srv(domain: &str) -> Option<DiscoveryResult> {
