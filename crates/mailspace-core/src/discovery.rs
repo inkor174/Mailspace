@@ -368,23 +368,23 @@ async fn dns_srv(domain: &str) -> Option<DiscoveryResult> {
             .answers()
             .iter()
             .filter_map(|record| {
-                let RData::SRV(record) = record.data() else {
+                let RData::SRV(record) = &record.data else {
                     return None;
                 };
                 let host = record
-                    .target()
+                    .target
                     .to_utf8()
                     .trim_end_matches('.')
                     .to_ascii_lowercase();
-                if !valid_domain(&host) || record.port() == 0 {
+                if !valid_domain(&host) || record.port == 0 {
                     return None;
                 }
                 Some((
-                    record.priority(),
+                    record.priority,
                     DiscoveryResult {
                         name: domain.into(),
                         host,
-                        port: record.port(),
+                        port: record.port,
                         encryption: encryption.into(),
                         username_pattern: "%EMAILADDRESS%".into(),
                         auth_methods: vec![],
@@ -422,11 +422,11 @@ async fn dns_mx(domain: &str) -> Option<DiscoveryResult> {
     let resolver = resolver()?;
     let records = resolver.mx_lookup(format!("{domain}.")).await.ok()?;
     for record in records.answers() {
-        let RData::MX(record) = record.data() else {
+        let RData::MX(record) = &record.data else {
             continue;
         };
         let exchange = record
-            .exchange()
+            .exchange
             .to_utf8()
             .trim_end_matches('.')
             .to_ascii_lowercase();
