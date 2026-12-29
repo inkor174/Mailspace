@@ -492,10 +492,12 @@ impl Store {
         if !self.content_cache_enabled()? {
             return Ok(None);
         }
+        let cutoff = (chrono::Utc::now() - chrono::Duration::days(self.retention_days()? as i64))
+            .to_rfc3339();
         self.conn
             .query_row(
-                "SELECT raw FROM message_content WHERE message_id=?1",
-                [message_id],
+                "SELECT raw FROM message_content WHERE message_id=?1 AND cached_at>=?2",
+                params![message_id, cutoff],
                 |row| row.get(0),
             )
             .optional()

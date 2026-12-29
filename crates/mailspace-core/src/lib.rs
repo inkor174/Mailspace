@@ -510,13 +510,12 @@ impl MailService {
         if account.auth_type != AuthType::Google || !account.email.eq_ignore_ascii_case(email) {
             return Err("Choose the same Google account to reconnect.".into());
         }
-        if account.host == "gmail.googleapis.com" {
-            let profile = gmail::GmailProvider::new()?.profile(access_token).await?;
-            if !profile.email_address.eq_ignore_ascii_case(email) {
-                return Err("The Google account does not match the Gmail account.".into());
-            }
-        } else {
-            imap::test_connection(&account, access_token).await?;
+        if account.host != "gmail.googleapis.com" {
+            return Err("This development Google IMAP account uses an older permission. Remove it and add it again with Gmail read-only access.".into());
+        }
+        let profile = gmail::GmailProvider::new()?.profile(access_token).await?;
+        if !profile.email_address.eq_ignore_ascii_case(email) {
+            return Err("The Google account does not match the Gmail account.".into());
         }
         let stored = serde_json::to_string(&credential)
             .map_err(|_| "Could not save Google authorization.")?;

@@ -47,9 +47,11 @@ export const api = {
   setMessageFlag: (id: number, flag: 'seen' | 'flagged', enabled: boolean) => desktop<void>('set_message_flag', { id, flag, enabled }),
 };
 
-export function downloadAttachment(filename: string, mimeType: string, encoded: string) {
+export function downloadAttachment(filename: string, _mimeType: string, encoded: string) {
+  if (encoded.length > 28_000_000) throw new Error('This attachment exceeds MailSpace’s safe download limit.');
   const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
-  const url = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
-  const link = document.createElement('a'); link.href = url; link.download = filename; link.click();
+  const safeName = filename.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/[. ]+$/g, '').slice(0, 180) || 'attachment';
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+  const link = document.createElement('a'); link.href = url; link.download = safeName; document.body.append(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

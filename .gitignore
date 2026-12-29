@@ -9,5 +9,6 @@ src-tauri/target/
 .env.*
 client_secret*.json
 *oauth-client*.json
+sbom.json
 *.tsbuildinfo
 outputs/

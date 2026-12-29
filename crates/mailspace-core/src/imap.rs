@@ -34,11 +34,48 @@ fn safe_filename(name: &str, index: usize) -> String {
     let basename = name.rsplit(['/', '\\']).next().unwrap_or("");
     let clean = basename
         .chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| {
+            !c.is_control() && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        .map(|c| {
+            if matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') {
+                '_'
+            } else {
+                c
+            }
+        })
         .take(180)
         .collect::<String>();
-    if clean.trim().is_empty() || clean == "." || clean == ".." {
+    let clean = clean.trim_matches(['.', ' ']).to_string();
+    let stem = clean.split('.').next().unwrap_or("").to_ascii_uppercase();
+    if clean.is_empty() {
         format!("attachment-{index}")
+    } else if matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    ) {
+        format!("_{clean}")
     } else {
         clean
     }
@@ -500,5 +537,6 @@ mod tests {
     fn strips_path_and_control_characters_from_attachment_names() {
         assert_eq!(safe_filename("../private\\report\n.pdf", 0), "report.pdf");
         assert_eq!(safe_filename("..", 2), "attachment-2");
+        assert_eq!(safe_filename("CON.txt", 1), "_CON.txt");
     }
 }
