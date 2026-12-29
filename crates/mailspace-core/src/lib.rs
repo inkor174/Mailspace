@@ -56,6 +56,65 @@ impl MailService {
             .gmail_labels(account_id)
             .map_err(|_| "Could not load Gmail labels.".into())
     }
+
+    pub async fn search_gmail(
+        &self,
+        account_id: &str,
+        query: &str,
+        label_id: Option<&str>,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<MessageSummary>, String> {
+        if query.trim().is_empty() || query.len() > 256 {
+            return Err("Enter a Gmail search of up to 256 characters.".into());
+        }
+        let account = self
+            .db()?
+            .account(account_id)
+            .map_err(|e| e.to_string())?
+            .ok_or("Account not found")?;
+        if account.auth_type != AuthType::Google
+            || account.host != "gmail.googleapis.com"
+            || !account.enabled
+        {
+            return Err("This account cannot search Gmail right now.".into());
+        }
+        let token = access_secret(&account).await?;
+        let provider = gmail::GmailProvider::new()?;
+        let ids = provider
+            .recent_ids(
+                &token,
+                (offset + limit).min(500),
+                Some(query.trim()),
+                label_id,
+            )
+            .await?;
+        let mut requests =
+            stream::iter(ids.into_iter().skip(offset).take(limit.min(50)).enumerate())
+                .map(|(index, id)| {
+                    let provider = &provider;
+                    let token = &token;
+                    async move { (index, provider.metadata(token, &id).await) }
+                })
+                .buffer_unordered(4);
+        let mut fetched = Vec::new();
+        while let Some((index, result)) = requests.next().await {
+            if let Some(message) = result? {
+                fetched.push((index, message));
+            }
+        }
+        fetched.sort_by_key(|(index, _)| *index);
+        let mut db = self.db()?;
+        let mut summaries = Vec::new();
+        for (_, message) in fetched {
+            let mut summary = message.summary(&account.id, &account.email);
+            summary.id = db
+                .upsert_gmail_message(&summary, &message.id, &message.label_ids)
+                .map_err(|e| e.to_string())?;
+            summaries.push(summary);
+        }
+        Ok(summaries)
+    }
     pub fn security_status(&self) -> Result<SecurityStatus, String> {
         let db = self.db()?;
         let accounts = db
@@ -267,14 +326,14 @@ impl MailService {
             match provider.history(token, &cursor).await? {
                 Some(delta) => (delta.changed, delta.deleted, delta.history_id),
                 None => (
-                    provider.recent_ids(token, depth).await?,
+                    provider.recent_ids(token, depth, None, None).await?,
                     Vec::new(),
                     profile.history_id,
                 ),
             }
         } else {
             (
-                provider.recent_ids(token, depth).await?,
+                provider.recent_ids(token, depth, None, None).await?,
                 Vec::new(),
                 profile.history_id,
             )

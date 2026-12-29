@@ -170,6 +170,20 @@ async fn gmail_labels(
     state.0.gmail_labels(&account_id)
 }
 #[tauri::command]
+async fn search_gmail(
+    account_id: String,
+    query: String,
+    label_id: Option<String>,
+    offset: usize,
+    limit: usize,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<MessageSummary>, String> {
+    state
+        .0
+        .search_gmail(&account_id, &query, label_id.as_deref(), offset, limit)
+        .await
+}
+#[tauri::command]
 fn security_status(state: tauri::State<'_, AppState>) -> Result<SecurityStatus, String> {
     let mut status = state.0.security_status()?;
     status.app_version = env!("CARGO_PKG_VERSION").into();
@@ -314,6 +328,7 @@ pub fn run() {
             accounts,
             messages,
             gmail_labels,
+            search_gmail,
             security_status,
             set_cache_policy,
             clear_content_cache,

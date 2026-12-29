@@ -212,13 +212,25 @@ impl GmailProvider {
             .collect())
     }
 
-    pub async fn recent_ids(&self, token: &str, depth: usize) -> Result<Vec<String>, String> {
+    pub async fn recent_ids(
+        &self,
+        token: &str,
+        depth: usize,
+        search: Option<&str>,
+        label_id: Option<&str>,
+    ) -> Result<Vec<String>, String> {
         let mut ids = Vec::new();
         let mut page = None::<String>;
         let depth = depth.clamp(1, 500);
         while ids.len() < depth {
             let remaining = (depth - ids.len()).min(100).to_string();
             let mut query = vec![("maxResults", remaining.as_str())];
+            if let Some(search) = search {
+                query.push(("q", search));
+            }
+            if let Some(label_id) = label_id {
+                query.push(("labelIds", label_id));
+            }
             if let Some(ref token) = page {
                 query.push(("pageToken", token));
             }

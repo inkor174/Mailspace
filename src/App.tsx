@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, Spinner, Switch } from '@fluentui/react-components';
 import { Add24Regular, ArrowSync24Regular, Attach24Regular, ChevronLeft24Regular, ChevronRight24Regular, Delete24Regular, Mail24Regular, MailUnread24Regular, Search24Regular, Settings24Regular, Star24Regular, WeatherMoon24Regular, WeatherSunny24Regular } from '@fluentui/react-icons';
-import DOMPurify from 'dompurify';
+import { prepareMailHtml } from './lib/safeMailHtml';
 import { api, downloadAttachment, isDesktop, type Filter, type Message } from './lib/api';
 import { useUiStore } from './lib/uiStore';
 import { AddAccount } from './components/AddAccount';
@@ -19,6 +19,7 @@ export default function App({ dark, toggleTheme }: { dark: boolean; toggleTheme:
   const [view,setView]=useState<View>('all'); const [accountId,setAccountId]=useState<string>();
   const [labelId,setLabelId]=useState<string>();
   const [search,setSearch]=useState(''); const [selected,setSelected]=useState<number>(); const [addOpen,setAddOpen]=useState(false); const [settingsOpen,setSettingsOpen]=useState(false);
+  const [remoteSearch,setRemoteSearch]=useState('');
   const [deleteId,setDeleteId]=useState<string>(); const [reconnectId,setReconnectId]=useState<string>(); const [reconnectPassword,setReconnectPassword]=useState(''); const [purge,setPurge]=useState(false); const [headers,setHeaders]=useState(false);
   const [externalLink,setExternalLink]=useState<{url:string;host:string}>();
   const leftOpen=useUiStore(s=>s.leftOpen); const setLeftOpen=useUiStore(s=>s.setLeftOpen);
@@ -27,10 +28,12 @@ export default function App({ dark, toggleTheme }: { dark: boolean; toggleTheme:
   const [offset,setOffset]=useState(0);
   const accounts=useQuery({queryKey:['accounts'],queryFn:api.accounts,enabled:isDesktop});
   const selectedAccount=accounts.data?.find(account=>account.id===accountId);
+  useEffect(()=>{const timer=window.setTimeout(()=>setRemoteSearch(search),350);return()=>window.clearTimeout(timer)},[search]);
   const gmailLabels=useQuery({queryKey:['gmail-labels',accountId],queryFn:()=>api.gmailLabels(accountId!),enabled:isDesktop&&!!accountId&&selectedAccount?.authType==='google'});
   useEffect(() => { accounts.data?.forEach(account => { void updateProviderInBackground(account.email); }); }, [accounts.data]);
-  const filter:Filter=useMemo(() => ({accountId,labelId,unreadOnly:view==='unread',attachmentsOnly:view==='attachments',flaggedOnly:view==='flagged',query:search,limit:50,offset}),[accountId,labelId,view,search,offset]);
-  const messages=useQuery({queryKey:['messages',filter],queryFn:()=>api.messages(filter),enabled:isDesktop});
+  const effectiveSearch=selectedAccount?.authType==='google'?remoteSearch:search;
+  const filter:Filter=useMemo(() => ({accountId,labelId,unreadOnly:view==='unread',attachmentsOnly:view==='attachments',flaggedOnly:view==='flagged',query:effectiveSearch,limit:50,offset}),[accountId,labelId,view,effectiveSearch,offset]);
+  const messages=useQuery({queryKey:['messages',filter],queryFn:()=>selectedAccount?.authType==='google'&&accountId&&effectiveSearch.trim()?api.searchGmail(accountId,effectiveSearch,labelId,offset,50):api.messages(filter),enabled:isDesktop});
   const detail=useQuery({queryKey:['detail',selected],queryFn:()=>api.messageDetail(selected!),enabled:isDesktop && !!selected});
   const canChangeFlags=!!accounts.data?.find(a=>a.id===detail.data?.summary.accountId&&a.enabled&&a.authType!=='google');
   const refresh=async()=>{ await Promise.all([queryClient.invalidateQueries({queryKey:['accounts']}),queryClient.invalidateQueries({queryKey:['messages']}),queryClient.invalidateQueries({queryKey:['gmail-labels']})]); };
@@ -47,20 +50,7 @@ export default function App({ dark, toggleTheme }: { dark: boolean; toggleTheme:
   const unreadTotal=accounts.data?.reduce((sum,a)=>sum+a.unread,0) ?? 0;
   const items=messages.data ?? [];
   const selectRelative=(step:number)=>{const index=items.findIndex(m=>m.id===selected);const next=items[index+step];if(next)setSelected(next.id);};
-  const mailHtml=useMemo(()=>{
-    if(!detail.data?.html)return {html:'',links:[] as Array<{url:string;host:string}>};
-    const clean=DOMPurify.sanitize(detail.data.html,{USE_PROFILES:{html:true},FORBID_TAGS:['img','video','audio','iframe','form','script','svg','object','embed','style','link','meta','base'],FORBID_ATTR:['srcset','style','background','src']});
-    const document=new DOMParser().parseFromString(clean,'text/html');
-    const links:Array<{url:string;host:string}>=[];
-    document.querySelectorAll('a').forEach(anchor=>{
-      const address=anchor.getAttribute('href'); anchor.removeAttribute('href');
-      if(!address)return;
-      try{const url=new URL(address);if(!['http:','https:'].includes(url.protocol)||url.username||url.password||!url.hostname)return;
-        links.push({url:url.href,host:url.hostname});anchor.append(` [${url.hostname}]`);
-      }catch{ /* Ignore relative and unsafe links. */ }
-    });
-    return {html:document.body.innerHTML,links:links.slice(0,30)};
-  },[detail.data?.html]);
+  const mailHtml=useMemo(()=>prepareMailHtml(detail.data?.html??''),[detail.data?.html]);
   const documentHtml=`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><style>body{font:14px/1.6 Segoe UI, sans-serif;color:#243044;padding:8px}</style>${mailHtml.html}`;
 
   return <div className="app-shell">

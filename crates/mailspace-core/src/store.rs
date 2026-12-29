@@ -390,7 +390,7 @@ impl Store {
         message: &MessageSummary,
         remote_id: &str,
         labels: &[String],
-    ) -> rusqlite::Result<()> {
+    ) -> rusqlite::Result<i64> {
         let tx = self.conn.transaction()?;
         let existing: Option<i64> = tx
             .query_row(
@@ -420,7 +420,8 @@ impl Store {
                 params![id, label],
             )?;
         }
-        tx.commit()
+        tx.commit()?;
+        Ok(id)
     }
 
     pub fn gmail_labels(&self, account_id: &str) -> rusqlite::Result<Vec<GmailLabel>> {

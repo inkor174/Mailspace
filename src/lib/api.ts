@@ -29,6 +29,7 @@ export const api = {
   accounts: () => desktop<Account[]>('accounts'),
   messages: (filter: Filter) => desktop<Message[]>('messages', { filter }),
   gmailLabels: (accountId: string) => desktop<GmailLabel[]>('gmail_labels', { accountId }),
+  searchGmail: (accountId: string, query: string, labelId: string | undefined, offset: number, limit: number) => desktop<Message[]>('search_gmail', { accountId, query, labelId, offset, limit }),
   securityStatus: () => desktop<SecurityStatus>('security_status'),
   setCachePolicy: (enabled: boolean, days: number) => desktop<void>('set_cache_policy', { enabled, days }),
   clearContentCache: (accountId?: string) => desktop<void>('clear_content_cache', { accountId }),
