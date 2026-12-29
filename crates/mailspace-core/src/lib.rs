@@ -449,10 +449,31 @@ impl MailService {
     }
 
     pub fn delete_account(&self, id: &str, purge: bool) -> Result<(), String> {
-        self.db()?
-            .delete_account(id, purge)
-            .map_err(|e| e.to_string())?;
-        let _ = keyring::Entry::new("MailSpace", id).and_then(|entry| entry.delete_credential());
+        if !purge {
+            return self
+                .db()?
+                .delete_account(id, false)
+                .map_err(|e| e.to_string());
+        }
+        let db = self.db()?;
+        let entry = keyring::Entry::new("MailSpace", id)
+            .map_err(|_| "Secure credential storage is unavailable.")?;
+        let credential = match entry.get_password() {
+            Ok(value) => Some(value),
+            Err(keyring::Error::NoEntry) => None,
+            Err(_) => return Err("Could not read the account credential for removal.".into()),
+        };
+        if credential.is_some() {
+            entry
+                .delete_credential()
+                .map_err(|_| "Could not remove the account credential.")?;
+        }
+        if let Err(error) = db.delete_account(id, true) {
+            if let Some(value) = credential {
+                entry.set_password(&value).map_err(|_| "Account data could not be removed, and its credential could not be restored. Reconnect this account before continuing.")?;
+            }
+            return Err(error.to_string());
+        }
         Ok(())
     }
 
