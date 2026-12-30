@@ -4,6 +4,8 @@
 
 MailSpace uses a Tauri WebView for UI and a Rust core for credentials, SQLite, IMAP and Gmail API calls. The WebView never receives passwords or refresh tokens after account setup. Account passwords, Google refresh tokens and the SQLCipher key are stored under distinct operating-system credential entries. The app has no mail-processing backend or telemetry endpoint.
 
+Google's Desktop OAuth client secret is supplied through GitHub Actions at build time and embedded in the binary because Google's token endpoint requires it for this client. Desktop apps cannot keep this value confidential; PKCE, state and nonce protect individual sign-in sessions. It is not a user password, refresh token or server-side OAuth secret.
+
 | Request | Purpose | Data sent |
 | --- | --- | --- |
 | Google authorization, token, public-key and revocation endpoints | Sign-in, ID-token verification, refresh and revoke | OAuth codes or tokens, selected account hint |

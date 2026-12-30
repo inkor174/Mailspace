@@ -15,7 +15,7 @@ pnpm tauri dev
 
 No account credentials are bundled with the project. Test a real server by adding your own account in the desktop app. Passwords, Google refresh tokens and the local database key are stored in the operating system credential store. SQLCipher encrypts the database, including account metadata, message listings, cached MIME bodies, search data and journal files. Existing plaintext databases are migrated on startup after a verified encrypted copy is created.
 
-MailSpace keeps IMAP LOGIN over TLS or STARTTLS and app passwords for other providers. Google accounts use OAuth2 PKCE and the Gmail API with the `gmail.readonly` scope; server flag changes are disabled for these accounts. The bundled Desktop Client ID is public. The Client Secret from the downloaded JSON is never copied into the app. A configured Client ID does not replace Google's OAuth consent screen setup, test-user access, or verification requirements. See [Google setup](docs/google-oauth-setup.md).
+MailSpace keeps IMAP LOGIN over TLS or STARTTLS and app passwords for other providers. Google accounts use OAuth2 PKCE and the Gmail API with the `gmail.readonly` scope; server flag changes are disabled for these accounts. The bundled Desktop Client ID is public. Google's Desktop client secret is supplied to the CI build through a GitHub Actions secret and embedded in the installer; desktop clients cannot keep it confidential, so PKCE still protects each authorization code. A configured client does not replace Google's OAuth consent screen setup, test-user access, or verification requirements. See [Google setup](docs/google-oauth-setup.md).
 
 See [mail server discovery](docs/mail-discovery.md) for provider data, network discovery, privacy, and remaining limitations.
 

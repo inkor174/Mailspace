@@ -23,7 +23,7 @@ struct AppState(
 
 #[tauri::command]
 fn google_oauth_available() -> bool {
-    !google_client_id().is_empty()
+    !google_client_id().is_empty() && google::client_secret_configured()
 }
 
 fn google_client_id() -> &'static str {
@@ -78,7 +78,7 @@ async fn google_authorization(
     expected_email: Option<&str>,
 ) -> Result<(String, String, GoogleCredential), String> {
     let client_id = google_client_id();
-    if client_id.is_empty() {
+    if client_id.is_empty() || !google::client_secret_configured() {
         return Err("Google sign-in is not configured in this MailSpace build.".into());
     }
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -134,11 +134,16 @@ async fn google_authorization(
                 parameters.get("code").map(|value| value.to_string())
             } else { None };
             let error = parameters.get("error").map(|value| value.to_string());
+            let gmail_scope_granted = parameters.get("scope")
+                .is_none_or(|scopes| google::has_gmail_readonly_scope(scopes));
             let body = if code.is_some() { "Google sign-in returned to MailSpace. You can close this tab." }
                 else { "Google sign-in was cancelled. You can close this tab." };
             let response = format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
             let _ = stream.write_all(response.as_bytes()).await;
             if let Some(error) = error { return Err(format!("Google sign-in was not completed: {error}")); }
+            if !gmail_scope_granted {
+                return Err("Gmail read permission was not granted. Allow MailSpace to read Gmail on Google's consent screen and try again.".into());
+            }
             return code.ok_or_else(|| "Google did not return an authorization code.".into());
         }
     }).await.map_err(|_| "Google sign-in timed out. Try again.".to_string())??;

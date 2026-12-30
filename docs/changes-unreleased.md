@@ -2,7 +2,8 @@
 
 ## Security & Authentication Update
 
-- Configured a bundled public Google Desktop OAuth Client ID without including the JSON Client Secret.
+- Configured a bundled public Google Desktop OAuth Client ID and a build-time Desktop client secret from GitHub Actions secrets. Google treats installed apps as public clients; PKCE protects authorization codes.
+- Fixed Google token exchange and refresh requests to include the Desktop client secret, and reject sign-in when Gmail read access was not granted.
 - Switched new Gmail connections to Gmail API `gmail.readonly` with PKCE, state, nonce and locally verified Google ID tokens.
 - Added Gmail labels, search, metadata and raw MIME reading, History API sync, and per-account token refresh/revocation.
 - Added SQLCipher storage, OS-protected database key, verified migration from plaintext SQLite and encrypted offline message cache with retention settings.
