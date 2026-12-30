@@ -16,10 +16,14 @@ fn auth_error(error: impl std::fmt::Display) -> String {
     if detail.contains("imap disabled") || detail.contains("imap access is disabled") {
         "IMAP is disabled for this account. Enable IMAP in your provider settings.".into()
     } else if detail.contains("app password") || detail.contains("application-specific password") {
-        "This provider requires an app password. Create one in your account security settings.".into()
+        "This provider requires an app password. Create one in your account security settings."
+            .into()
     } else if detail.contains("oauth") || detail.contains("modern authentication") {
         "This provider requires OAuth2 sign-in. Password authentication is unavailable.".into()
-    } else if detail.contains("too many") || detail.contains("rate limit") || detail.contains("temporarily blocked") {
+    } else if detail.contains("too many")
+        || detail.contains("rate limit")
+        || detail.contains("temporarily blocked")
+    {
         "The provider is limiting sign-in attempts. Wait before trying again.".into()
     } else {
         "Authentication failed. Check the password or use an app password if your provider requires one.".into()
@@ -30,11 +34,48 @@ fn safe_filename(name: &str, index: usize) -> String {
     let basename = name.rsplit(['/', '\\']).next().unwrap_or("");
     let clean = basename
         .chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| {
+            !c.is_control() && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        .map(|c| {
+            if matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') {
+                '_'
+            } else {
+                c
+            }
+        })
         .take(180)
         .collect::<String>();
-    if clean.trim().is_empty() || clean == "." || clean == ".." {
+    let clean = clean.trim_matches(['.', ' ']).to_string();
+    let stem = clean.split('.').next().unwrap_or("").to_ascii_uppercase();
+    if clean.is_empty() {
         format!("attachment-{index}")
+    } else if matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    ) {
+        format!("_{clean}")
     } else {
         clean
     }
@@ -127,12 +168,24 @@ impl Authenticator for Xoauth2 {
 pub async fn connect(account: &Account, secret: &str) -> Result<ImapSession, String> {
     let client = client(account).await?;
     match account.auth_type {
-        AuthType::Password => client.login(&account.login_username, secret).await
+        AuthType::Password => client
+            .login(&account.login_username, secret)
+            .await
             .map_err(|(error, _)| auth_error(error)),
-        AuthType::Google => client.authenticate("XOAUTH2", Xoauth2 {
-            response: format!("user={}\x01auth=Bearer {}\x01\x01", account.login_username, secret).into_bytes(),
-            sent: false,
-        }).await.map_err(|_| "Google authorization failed. Sign in with Google again.".to_string()),
+        AuthType::Google => client
+            .authenticate(
+                "XOAUTH2",
+                Xoauth2 {
+                    response: format!(
+                        "user={}\x01auth=Bearer {}\x01\x01",
+                        account.login_username, secret
+                    )
+                    .into_bytes(),
+                    sent: false,
+                },
+            )
+            .await
+            .map_err(|_| "Google authorization failed. Sign in with Google again.".to_string()),
     }
 }
 
@@ -251,6 +304,9 @@ pub async fn fetch_message(
         .first()
         .and_then(|f| f.body())
         .ok_or_else(|| "Message is no longer available on the server.".to_string())?;
+    if raw.len() > 20 * 1024 * 1024 {
+        return Err("This message exceeds MailSpace's 20 MB safe viewing limit.".into());
+    }
     let parsed = mailparse::parse_mail(raw).map_err(network_error)?;
     let mut text = String::new();
     let mut html = None;
@@ -262,12 +318,18 @@ pub async fn fetch_message(
         html: &mut Option<String>,
         attachments: &mut Vec<Attachment>,
         payloads: &mut Vec<Vec<u8>>,
-    ) {
+        depth: usize,
+        count: &mut usize,
+    ) -> Result<(), String> {
+        *count += 1;
+        if depth > 32 || *count > 200 {
+            return Err("This message has too many nested MIME parts to display safely.".into());
+        }
         if !part.subparts.is_empty() {
             for child in &part.subparts {
-                walk(child, text, html, attachments, payloads);
+                walk(child, text, html, attachments, payloads, depth + 1, count)?;
             }
-            return;
+            return Ok(());
         }
         let disposition = part.get_content_disposition();
         let filename = disposition
@@ -290,14 +352,18 @@ pub async fn fetch_message(
         } else if part.ctype.mimetype.eq_ignore_ascii_case("text/html") && html.is_none() {
             *html = part.get_body().ok();
         }
+        Ok(())
     }
+    let mut part_count = 0;
     walk(
         &parsed,
         &mut text,
         &mut html,
         &mut attachments,
         &mut payloads,
-    );
+        0,
+        &mut part_count,
+    )?;
     let detail = MessageDetail {
         summary,
         from: parsed.headers.get_first_value("From").unwrap_or_default(),
@@ -309,6 +375,114 @@ pub async fn fetch_message(
     };
     let _ = session.logout().await;
     Ok((detail, payloads))
+}
+
+pub async fn fetch_raw_message(
+    account: &Account,
+    secret: &str,
+    summary: &MessageSummary,
+) -> Result<Vec<u8>, String> {
+    let mut session = connect(account, secret).await?;
+    session
+        .select(&summary.mailbox)
+        .await
+        .map_err(network_error)?;
+    let stream = session
+        .uid_fetch(summary.uid.to_string(), "BODY.PEEK[]")
+        .await
+        .map_err(network_error)?;
+    let fetched = stream
+        .try_collect::<Vec<_>>()
+        .await
+        .map_err(network_error)?;
+    let raw = fetched
+        .first()
+        .and_then(|item| item.body())
+        .ok_or_else(|| "Message is no longer available on the server.".to_string())?;
+    if raw.len() > 20 * 1024 * 1024 {
+        return Err("This message exceeds MailSpace's 20 MB safe viewing limit.".into());
+    }
+    let bytes = raw.to_vec();
+    let _ = session.logout().await;
+    Ok(bytes)
+}
+
+pub fn parse_raw_message(
+    summary: MessageSummary,
+    raw: &[u8],
+) -> Result<(MessageDetail, Vec<Vec<u8>>), String> {
+    if raw.len() > 20 * 1024 * 1024 {
+        return Err("This message exceeds MailSpace's 20 MB safe viewing limit.".into());
+    }
+    let parsed = mailparse::parse_mail(raw).map_err(network_error)?;
+    let mut text = String::new();
+    let mut html = None;
+    let mut attachments = Vec::new();
+    let mut payloads = Vec::new();
+    fn walk(
+        part: &mailparse::ParsedMail,
+        depth: usize,
+        count: &mut usize,
+        text: &mut String,
+        html: &mut Option<String>,
+        attachments: &mut Vec<Attachment>,
+        payloads: &mut Vec<Vec<u8>>,
+    ) -> Result<(), String> {
+        *count += 1;
+        if depth > 32 || *count > 200 {
+            return Err("This message has too many nested MIME parts to display safely.".into());
+        }
+        if !part.subparts.is_empty() {
+            for child in &part.subparts {
+                walk(child, depth + 1, count, text, html, attachments, payloads)?;
+            }
+            return Ok(());
+        }
+        let disposition = part.get_content_disposition();
+        let filename = disposition
+            .params
+            .get("filename")
+            .cloned()
+            .or_else(|| part.ctype.params.get("name").cloned());
+        if filename.is_some() || disposition.disposition == mailparse::DispositionType::Attachment {
+            let bytes = part.get_body_raw().unwrap_or_default();
+            let index = attachments.len();
+            attachments.push(Attachment {
+                index,
+                filename: safe_filename(&filename.unwrap_or_default(), index),
+                mime_type: part.ctype.mimetype.clone(),
+                size: bytes.len(),
+            });
+            payloads.push(bytes);
+        } else if part.ctype.mimetype.eq_ignore_ascii_case("text/plain") && text.is_empty() {
+            *text = part.get_body().unwrap_or_default();
+        } else if part.ctype.mimetype.eq_ignore_ascii_case("text/html") && html.is_none() {
+            *html = part.get_body().ok();
+        }
+        Ok(())
+    }
+    let mut count = 0;
+    walk(
+        &parsed,
+        0,
+        &mut count,
+        &mut text,
+        &mut html,
+        &mut attachments,
+        &mut payloads,
+    )?;
+    Ok((
+        MessageDetail {
+            summary,
+            from: parsed.headers.get_first_value("From").unwrap_or_default(),
+            to: parsed.headers.get_first_value("To").unwrap_or_default(),
+            text,
+            html,
+            attachments,
+            headers: String::from_utf8_lossy(parsed.get_headers().get_raw_bytes()).into_owned(),
+        },
+        payloads,
+    ))
 }
 
 pub async fn set_flag(
@@ -363,5 +537,6 @@ mod tests {
     fn strips_path_and_control_characters_from_attachment_names() {
         assert_eq!(safe_filename("../private\\report\n.pdf", 0), "report.pdf");
         assert_eq!(safe_filename("..", 2), "attachment-2");
+        assert_eq!(safe_filename("CON.txt", 1), "_CON.txt");
     }
 }

@@ -75,7 +75,7 @@ export function AddAccount({ open, close, added }: { open: boolean; close: () =>
     },
   });
   const googleMutation = useMutation({
-    mutationFn: api.addGoogleAccount,
+    mutationFn: () => api.addGoogleAccount(emailDomain(email) ? email.trim() : undefined),
     onSuccess: account => { reset(); added(account.id); },
     onError: e => setError(e instanceof Error ? e.message : String(e)),
   });

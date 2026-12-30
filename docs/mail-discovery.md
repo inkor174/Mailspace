@@ -10,7 +10,7 @@ The snapshot can be regenerated with `scripts/update-ispdb.ps1` from Thunderbird
 
 Only the domain is sent to discovery services. Passwords and tokens are never included in discovery requests or exported provider settings. HTTPS requests reject redirects, cap XML responses, prohibit DTDs, and connect only to public IP addresses. IMAP requires validated TLS, including after STARTTLS. A server found from untrusted DNS or manual settings needs user confirmation.
 
-Discovery does not prove that an account permits IMAP or that its password is valid. OAuth2-only providers need their own registered OAuth application; this branch implements the Google flow only. Google sign-in needs `MAILSPACE_GOOGLE_CLIENT_ID` in the build environment and the matching Google OAuth consent configuration. Without it, the Google button is hidden and Gmail can still use an app password where the Google account supports one.
+Discovery does not prove that an account permits IMAP or that its password is valid. OAuth2-only providers need their own registered OAuth application; this branch implements the Google flow only. Google sign-in needs the bundled Desktop Client ID, a matching `MAILSPACE_GOOGLE_CLIENT_SECRET` at build time, and the matching Google OAuth consent configuration. Without both client values, the Google button is hidden.
 
 ## Limitations
 

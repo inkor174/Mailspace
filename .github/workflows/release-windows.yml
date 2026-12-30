@@ -23,7 +23,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
-      - run: pnpm tauri build --bundles nsis --ci
+      - name: Build Windows installer with Google OAuth
+        env:
+          MAILSPACE_GOOGLE_CLIENT_SECRET: ${{ secrets.MAILSPACE_GOOGLE_CLIENT_SECRET }}
+        run: |
+          if (-not $env:MAILSPACE_GOOGLE_CLIENT_SECRET) { throw 'Desktop OAuth build secret is missing.' }
+          pnpm tauri build --bundles nsis --ci
       - name: Publish preview release
         shell: pwsh
         env:

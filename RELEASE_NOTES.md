@@ -1,10 +1,10 @@
-# MailSpace 0.1.3 Preview
+# MailSpace 0.1.3 Preview 6
 
-Windows x64 desktop installer. The interface is in English and uses Jersey 15 throughout.
+Windows x64 desktop installer.
 
-- Account setup asks only for an email login and password. MailSpace chooses the IMAP settings and account display name automatically. Common providers are built in; other domains are looked up in Thunderbird's provider database, sending only the domain.
-- Added built-in settings for four Firstmail-hosted domains and clearer Gmail app-password guidance.
-- Added Settings for appearance, navigation, reading pane, and messages per sync.
-- Updated the application icon and account setup layout.
+- Loads more messages automatically as you scroll instead of showing Previous and Next buttons.
+- Gives Add account more space above All inboxes and removes the duplicate Settings entry from the sidebar.
+- Enlarges dates, sender details, message actions, and the top-right Settings and theme icons.
+- Includes the Gmail OAuth release-build fix and the folder icons from Preview 5.
 
-MailSpace currently supports password or app-password IMAP sign-in. Providers that require OAuth2 or a different IMAP username may not connect. This preview has not been verified with live mail accounts. The installer is unsigned.
+The interface is in English and uses Jersey 15. The installer is unsigned.

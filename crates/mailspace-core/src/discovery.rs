@@ -1,5 +1,5 @@
 use futures_util::StreamExt;
-use hickory_resolver::TokioAsyncResolver;
+use hickory_resolver::{proto::rr::RData, TokioResolver};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -279,10 +279,14 @@ pub fn parse_autodiscover(xml: &str, domain: &str) -> Option<DiscoveryResult> {
         if child_text(protocol, "Type").is_none_or(|value| value.trim() != "IMAP") {
             continue;
         }
-        let Some(host) = child_text(protocol, "Server").map(|value| value.trim().to_ascii_lowercase()) else {
+        let Some(host) =
+            child_text(protocol, "Server").map(|value| value.trim().to_ascii_lowercase())
+        else {
             continue;
         };
-        let Some(port) = child_text(protocol, "Port").and_then(|value| value.trim().parse::<u16>().ok()) else {
+        let Some(port) =
+            child_text(protocol, "Port").and_then(|value| value.trim().parse::<u16>().ok())
+        else {
             continue;
         };
         if !valid_domain(&host) || port == 0 {
@@ -348,8 +352,10 @@ async fn ispdb_online(domain: &str) -> Option<DiscoveryResult> {
     parse_autoconfig(&xml, domain, "ispdb-online")
 }
 
-fn resolver() -> Option<TokioAsyncResolver> {
-    TokioAsyncResolver::tokio_from_system_conf().ok()
+fn resolver() -> Option<TokioResolver> {
+    TokioResolver::builder_tokio()
+        .ok()
+        .and_then(|builder| builder.build().ok())
 }
 
 async fn dns_srv(domain: &str) -> Option<DiscoveryResult> {
@@ -359,22 +365,26 @@ async fn dns_srv(domain: &str) -> Option<DiscoveryResult> {
             continue;
         };
         let mut choices = records
+            .answers()
             .iter()
             .filter_map(|record| {
+                let RData::SRV(record) = &record.data else {
+                    return None;
+                };
                 let host = record
-                    .target()
+                    .target
                     .to_utf8()
                     .trim_end_matches('.')
                     .to_ascii_lowercase();
-                if !valid_domain(&host) || record.port() == 0 {
+                if !valid_domain(&host) || record.port == 0 {
                     return None;
                 }
                 Some((
-                    record.priority(),
+                    record.priority,
                     DiscoveryResult {
                         name: domain.into(),
                         host,
-                        port: record.port(),
+                        port: record.port,
                         encryption: encryption.into(),
                         username_pattern: "%EMAILADDRESS%".into(),
                         auth_methods: vec![],
@@ -411,9 +421,12 @@ fn mx_provider(host: &str) -> Option<(&'static str, &'static str, bool)> {
 async fn dns_mx(domain: &str) -> Option<DiscoveryResult> {
     let resolver = resolver()?;
     let records = resolver.mx_lookup(format!("{domain}.")).await.ok()?;
-    for record in records.iter() {
+    for record in records.answers() {
+        let RData::MX(record) = &record.data else {
+            continue;
+        };
         let exchange = record
-            .exchange()
+            .exchange
             .to_utf8()
             .trim_end_matches('.')
             .to_ascii_lowercase();

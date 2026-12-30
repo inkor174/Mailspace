@@ -9,8 +9,8 @@ futures-util = "0.3"
 tokio = { version = "1", features = ["net", "time", "rt", "io-util", "sync"] }
 tokio-native-tls = "0.3"
 native-tls = "0.2"
-rusqlite = { version = "0.32", features = ["bundled"] }
-keyring = { version = "3.6", features = ["windows-native", "apple-native", "sync-secret-service", "crypto-rust"] }
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"] }
+keyring = { version = "4.2", features = ["v1"] }
 mailparse = "0.16"
 serde = { version = "1", features = ["derive"] }
 uuid = { version = "1", features = ["v4"] }
@@ -20,6 +20,8 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 serde_json = "1"
 sha2 = "0.10"
 url = "2"
-hickory-resolver = "0.24.4"
+hickory-resolver = "0.26.4"
 roxmltree = "0.20"
+jsonwebtoken = "9.3"
+getrandom = "0.2"
 
