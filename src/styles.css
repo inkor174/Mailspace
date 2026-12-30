@@ -18,6 +18,9 @@
 
 /* Keep scrolling inside each pane without native resize grips or sideways tracks. */
 .sidebar{resize:none;overflow-x:hidden;overflow-y:auto}
+.sidebar>*{flex-shrink:0}
+.sidebar .add-button{min-height:32px;align-self:stretch}
+.sidebar .label-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .list-panel,.reader-panel{resize:none;overflow:hidden}
 .message-list,.reader-content{overflow-x:hidden;overflow-y:auto}
 .reader-content{flex:1;min-height:0}

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, Spinner, Switch } from '@fluentui/react-components';
-import { Add24Regular, ArrowSync24Regular, Attach24Regular, ChevronLeft24Regular, ChevronRight24Regular, Delete24Regular, Mail24Regular, MailUnread24Regular, Search24Regular, Settings24Regular, Star24Regular, WeatherMoon24Regular, WeatherSunny24Regular } from '@fluentui/react-icons';
+import { Add24Regular, Alert24Regular, ArrowSync24Regular, Attach24Regular, Chat24Regular, ChevronLeft24Regular, ChevronRight24Regular, Delete24Regular, Drafts24Regular, Folder24Regular, Important24Regular, Mail24Regular, MailUnread24Regular, People24Regular, Search24Regular, Send24Regular, Settings24Regular, Star24Regular, Tag24Regular, Warning24Regular, WeatherMoon24Regular, WeatherSunny24Regular } from '@fluentui/react-icons';
 import { prepareMailHtml } from './lib/safeMailHtml';
 import { api, downloadAttachment, isDesktop, type Filter, type Message } from './lib/api';
 import { useUiStore } from './lib/uiStore';
@@ -13,6 +13,26 @@ import { updateProviderInBackground } from './lib/providers';
 type View = 'all' | 'unread' | 'flagged' | 'attachments';
 const dateLabel = (value: string) => value ? new Date(value).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+const gmailLabelInfo = (id: string, name: string) => {
+  switch (id) {
+    case 'INBOX': return { title: 'Inbox', icon: <Mail24Regular/> };
+    case 'SENT': return { title: 'Sent', icon: <Send24Regular/> };
+    case 'DRAFT': return { title: 'Drafts', icon: <Drafts24Regular/> };
+    case 'TRASH': return { title: 'Trash', icon: <Delete24Regular/> };
+    case 'SPAM': return { title: 'Spam', icon: <Warning24Regular/> };
+    case 'STARRED': return { title: 'Starred', icon: <Star24Regular/> };
+    case 'IMPORTANT': return { title: 'Important', icon: <Important24Regular/> };
+    case 'UNREAD': return { title: 'Unread', icon: <MailUnread24Regular/> };
+    case 'CHAT': return { title: 'Chats', icon: <Chat24Regular/> };
+    case 'CATEGORY_FORUMS': return { title: 'Forums', icon: <Chat24Regular/> };
+    case 'CATEGORY_PERSONAL': return { title: 'Personal', icon: <People24Regular/> };
+    case 'CATEGORY_PROMOTIONS': return { title: 'Promotions', icon: <Tag24Regular/> };
+    case 'CATEGORY_SOCIAL': return { title: 'Social', icon: <People24Regular/> };
+    case 'CATEGORY_UPDATES': return { title: 'Updates', icon: <Alert24Regular/> };
+    case 'YELLOW_STAR': return { title: 'Yellow star', icon: <Star24Regular/> };
+    default: return { title: name, icon: <Folder24Regular/> };
+  }
+};
 
 export default function App({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }) {
   const queryClient=useQueryClient();
@@ -70,7 +90,7 @@ export default function App({ dark, toggleTheme }: { dark: boolean; toggleTheme:
           <button className="account-select" onClick={()=>chooseAccount(a.id)}><span className="account-avatar">{a.email.slice(0,1).toUpperCase()}</span><span className="account-copy"><strong>{a.name}</strong><small>{a.email}</small></span><span className={`status-dot ${a.status}`}/></button>
           <div className="account-actions"><Button size="small" appearance="subtle" icon={<ArrowSync24Regular/>} aria-label={a.enabled&&a.status!=='error'?`Sync ${a.email}`:`Reconnect ${a.email}`} onClick={()=>a.authType==='google'&&(!a.enabled||a.status==='error')?googleReconnect.mutate(a.id):a.enabled?sync.mutate(a.id):setReconnectId(a.id)} disabled={sync.isPending||googleReconnect.isPending}/><Button size="small" appearance="subtle" icon={<Delete24Regular/>} aria-label={`Remove ${a.email}`} onClick={()=>setDeleteId(a.id)}/></div>
         </div>)}</div>
-        {selectedAccount?.authType==='google'&&<><div className="section-label">GMAIL LABELS</div><nav aria-label="Gmail labels" className="nav-group">{gmailLabels.data?.map(label=><button key={label.id} className={`nav-item ${labelId===label.id?'active':''}`} onClick={()=>chooseLabel(label.id)}>{label.name}</button>)}</nav></>}
+        {selectedAccount?.authType==='google'&&<><div className="section-label">GMAIL LABELS</div><nav aria-label="Gmail labels" className="nav-group">{gmailLabels.data?.map(label=>{const info=gmailLabelInfo(label.id,label.name);return <button key={label.id} className={`nav-item ${labelId===label.id?'active':''}`} onClick={()=>chooseLabel(label.id)} title={info.title}>{info.icon}<span className="label-text">{info.title}</span></button>;})}</nav></>}
         <button className="sidebar-footer" onClick={()=>setSettingsOpen(true)}><Settings24Regular/> Settings</button>
       </aside>}
       <section className="list-panel">
