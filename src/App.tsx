@@ -51,7 +51,7 @@ export default function App({ dark, toggleTheme }: { dark: boolean; toggleTheme:
   const items=messages.data ?? [];
   const selectRelative=(step:number)=>{const index=items.findIndex(m=>m.id===selected);const next=items[index+step];if(next)setSelected(next.id);};
   const mailHtml=useMemo(()=>prepareMailHtml(detail.data?.html??''),[detail.data?.html]);
-  const documentHtml=`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><style>body{font:14px/1.6 Segoe UI, sans-serif;color:#243044;padding:8px}</style>${mailHtml.html}`;
+  const documentHtml=`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><style>html{scrollbar-width:thin;scrollbar-color:#aeb8c6 transparent}html::-webkit-scrollbar{width:8px;height:8px}html::-webkit-scrollbar-thumb{background:#aeb8c6;border:2px solid white;border-radius:999px}html::-webkit-scrollbar-track{background:transparent}body{font:14px/1.6 Segoe UI, sans-serif;color:#243044;padding:8px}</style>${mailHtml.html}`;
 
   return <div className="app-shell">
     <div className="titlebar"><img className="brand-mark" src={brandIcon} alt=""/><strong>MailSpace</strong><span className="tagline">All your mail, one workspace</span><div className="title-actions"><Button icon={<Settings24Regular/>} appearance="subtle" aria-label="Settings" onClick={()=>setSettingsOpen(true)}/><Button icon={dark?<WeatherSunny24Regular/>:<WeatherMoon24Regular/>} appearance="subtle" aria-label="Toggle theme" onClick={toggleTheme}/></div></div>

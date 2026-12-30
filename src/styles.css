@@ -15,3 +15,28 @@
 .provider-settings{min-width:0}.provider-settings .provider-actions{display:flex;flex-wrap:wrap;gap:7px}.provider-settings .provider-editor{display:grid;gap:10px;padding:12px;border:1px solid var(--colorNeutralStroke2);border-radius:8px}.provider-settings .form-row{grid-template-columns:92px minmax(0,1fr)}.provider-import{display:inline-flex;align-items:center;border:1px solid var(--colorNeutralStroke1);border-radius:4px;padding:4px 11px;cursor:pointer;font-size:16px}.provider-import input{display:none}
 .security-center{min-width:0}.security-center h4{margin:8px 0 0}.security-account{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 0;border-bottom:1px solid var(--colorNeutralStroke2)}.security-account span{display:grid;gap:3px;min-width:160px;flex:1}.security-account small{color:var(--colorNeutralForeground3)}
 .external-links{display:flex;flex-wrap:wrap;align-items:center;gap:7px;padding:10px 0}.external-links strong{flex-basis:100%}.external-url{overflow-wrap:anywhere;max-height:160px;overflow:auto}
+
+/* Keep scrolling inside each pane without native resize grips or sideways tracks. */
+.sidebar{resize:none;overflow-x:hidden;overflow-y:auto}
+.list-panel,.reader-panel{resize:none;overflow:hidden}
+.message-list,.reader-content{overflow-x:hidden;overflow-y:auto}
+.reader-content{flex:1;min-height:0}
+
+/* WebView2 uses Chromium scrollbars; keep them narrow and theme-aware. */
+.sidebar,.message-list,.reader-content,.form-grid,.settings-content,.external-url{
+  scrollbar-width:thin;
+  scrollbar-color:var(--colorNeutralStroke1) transparent;
+}
+.sidebar::-webkit-scrollbar,.message-list::-webkit-scrollbar,.reader-content::-webkit-scrollbar,
+.form-grid::-webkit-scrollbar,.settings-content::-webkit-scrollbar,.external-url::-webkit-scrollbar{width:8px;height:8px}
+.sidebar::-webkit-scrollbar-track,.message-list::-webkit-scrollbar-track,.reader-content::-webkit-scrollbar-track,
+.form-grid::-webkit-scrollbar-track,.settings-content::-webkit-scrollbar-track,.external-url::-webkit-scrollbar-track{background:transparent}
+.sidebar::-webkit-scrollbar-thumb,.message-list::-webkit-scrollbar-thumb,.reader-content::-webkit-scrollbar-thumb,
+.form-grid::-webkit-scrollbar-thumb,.settings-content::-webkit-scrollbar-thumb,.external-url::-webkit-scrollbar-thumb{
+  background:var(--colorNeutralStroke1);
+  border:2px solid var(--colorNeutralBackground1);
+  border-radius:999px;
+}
+.sidebar::-webkit-scrollbar-thumb:hover,.message-list::-webkit-scrollbar-thumb:hover,
+.reader-content::-webkit-scrollbar-thumb:hover,.form-grid::-webkit-scrollbar-thumb:hover,
+.settings-content::-webkit-scrollbar-thumb:hover,.external-url::-webkit-scrollbar-thumb:hover{background:var(--colorBrandForeground1)}
