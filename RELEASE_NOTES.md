@@ -1,10 +1,10 @@
-# MailSpace 0.1.3 Preview 5
+# MailSpace 0.1.3 Preview 6
 
 Windows x64 desktop installer.
 
-- Restored Google sign-in in the release build and the ability to refresh saved Gmail accounts. Preview 4 was built without the configured Desktop OAuth credential.
-- Added icons and readable names for Gmail folders and categories.
-- Fixed the collapsed Add account button in a long sidebar.
-- Kept the slim scrollbars from Preview 4.
+- Loads more messages automatically as you scroll instead of showing Previous and Next buttons.
+- Gives Add account more space above All inboxes and removes the duplicate Settings entry from the sidebar.
+- Enlarges dates, sender details, message actions, and the top-right Settings and theme icons.
+- Includes the Gmail OAuth release-build fix and the folder icons from Preview 5.
 
 The interface is in English and uses Jersey 15. The installer is unsigned.

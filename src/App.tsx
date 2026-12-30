@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, Spinner, Switch } from '@fluentui/react-components';
 import { Add24Regular, Alert24Regular, ArrowSync24Regular, Attach24Regular, Chat24Regular, ChevronLeft24Regular, ChevronRight24Regular, Delete24Regular, Drafts24Regular, Folder24Regular, Important24Regular, Mail24Regular, MailUnread24Regular, People24Regular, Search24Regular, Send24Regular, Settings24Regular, Star24Regular, Tag24Regular, Warning24Regular, WeatherMoon24Regular, WeatherSunny24Regular } from '@fluentui/react-icons';
 import { prepareMailHtml } from './lib/safeMailHtml';
@@ -11,6 +11,7 @@ import brandIcon from './assets/mailspace-icon.png';
 import { updateProviderInBackground } from './lib/providers';
 
 type View = 'all' | 'unread' | 'flagged' | 'attachments';
+const PAGE_SIZE = 50;
 const dateLabel = (value: string) => value ? new Date(value).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 const gmailLabelInfo = (id: string, name: string) => {
@@ -45,15 +46,26 @@ export default function App({ dark, toggleTheme }: { dark: boolean; toggleTheme:
   const leftOpen=useUiStore(s=>s.leftOpen); const setLeftOpen=useUiStore(s=>s.setLeftOpen);
   const rightOpen=useUiStore(s=>s.rightOpen); const setRightOpen=useUiStore(s=>s.setRightOpen);
   const syncLimit=useUiStore(s=>s.syncLimit);
-  const [offset,setOffset]=useState(0);
+  const messageListRef=useRef<HTMLDivElement>(null);
+  const loadMoreRef=useRef<HTMLDivElement>(null);
   const accounts=useQuery({queryKey:['accounts'],queryFn:api.accounts,enabled:isDesktop});
   const selectedAccount=accounts.data?.find(account=>account.id===accountId);
   useEffect(()=>{const timer=window.setTimeout(()=>setRemoteSearch(search),350);return()=>window.clearTimeout(timer)},[search]);
   const gmailLabels=useQuery({queryKey:['gmail-labels',accountId],queryFn:()=>api.gmailLabels(accountId!),enabled:isDesktop&&!!accountId&&selectedAccount?.authType==='google'});
+  const selectedLabel=labelId?gmailLabels.data?.find(label=>label.id===labelId):undefined;
+  const listTitle=labelId?(selectedLabel?gmailLabelInfo(selectedLabel.id,selectedLabel.name).title:'Mail'):accountId?selectedAccount?.name:view==='all'?'All inboxes':view[0].toUpperCase()+view.slice(1);
   useEffect(() => { accounts.data?.forEach(account => { void updateProviderInBackground(account.email); }); }, [accounts.data]);
   const effectiveSearch=selectedAccount?.authType==='google'?remoteSearch:search;
-  const filter:Filter=useMemo(() => ({accountId,labelId,unreadOnly:view==='unread',attachmentsOnly:view==='attachments',flaggedOnly:view==='flagged',query:effectiveSearch,limit:50,offset}),[accountId,labelId,view,effectiveSearch,offset]);
-  const messages=useQuery({queryKey:['messages',filter],queryFn:()=>selectedAccount?.authType==='google'&&accountId&&effectiveSearch.trim()?api.searchGmail(accountId,effectiveSearch,labelId,offset,50):api.messages(filter),enabled:isDesktop});
+  const filter:Omit<Filter,'offset'>=useMemo(() => ({accountId,labelId,unreadOnly:view==='unread',attachmentsOnly:view==='attachments',flaggedOnly:view==='flagged',query:effectiveSearch,limit:PAGE_SIZE}),[accountId,labelId,view,effectiveSearch]);
+  const messages=useInfiniteQuery({
+    queryKey:['messages',filter],
+    queryFn:({pageParam})=>selectedAccount?.authType==='google'&&accountId&&effectiveSearch.trim()
+      ? api.searchGmail(accountId,effectiveSearch,labelId,pageParam,PAGE_SIZE)
+      : api.messages({...filter,offset:pageParam}),
+    initialPageParam:0,
+    getNextPageParam:(lastPage,allPages)=>lastPage.length===PAGE_SIZE?allPages.length*PAGE_SIZE:undefined,
+    enabled:isDesktop,
+  });
   const detail=useQuery({queryKey:['detail',selected],queryFn:()=>api.messageDetail(selected!),enabled:isDesktop && !!selected});
   const canChangeFlags=!!accounts.data?.find(a=>a.id===detail.data?.summary.accountId&&a.enabled&&a.authType!=='google');
   const refresh=async()=>{ await Promise.all([queryClient.invalidateQueries({queryKey:['accounts']}),queryClient.invalidateQueries({queryKey:['messages']}),queryClient.invalidateQueries({queryKey:['gmail-labels']})]); };
@@ -64,11 +76,29 @@ export default function App({ dark, toggleTheme }: { dark: boolean; toggleTheme:
   const attachment=useMutation({mutationFn:async(index:number)=>api.attachment(selected!,index),onSuccess:([filename,mime,encoded])=>downloadAttachment(filename,mime,encoded)});
   const openLink=useMutation({mutationFn:api.openExternalUrl,onSuccess:()=>setExternalLink(undefined)});
   const flagUpdate=useMutation({mutationFn:async(args:{flag:'seen'|'flagged';enabled:boolean})=>api.setMessageFlag(selected!,args.flag,args.enabled),onSuccess:()=>{refresh();queryClient.invalidateQueries({queryKey:['detail',selected]});}});
-  const chooseView=(next:View)=>{setView(next);setAccountId(undefined);setLabelId(undefined);setOffset(0);setSelected(undefined);};
-  const chooseAccount=(id:string)=>{setView('all');setAccountId(id);setLabelId(undefined);setOffset(0);setSelected(undefined);};
-  const chooseLabel=(id:string)=>{setLabelId(id);setOffset(0);setSelected(undefined);};
+  const chooseView=(next:View)=>{setView(next);setAccountId(undefined);setLabelId(undefined);setSelected(undefined);};
+  const chooseAccount=(id:string)=>{setView('all');setAccountId(id);setLabelId(undefined);setSelected(undefined);};
+  const chooseLabel=(id:string)=>{setLabelId(id);setSelected(undefined);};
   const unreadTotal=accounts.data?.reduce((sum,a)=>sum+a.unread,0) ?? 0;
-  const items=messages.data ?? [];
+  const items=useMemo(()=>{
+    const seen=new Set<number>();
+    return (messages.data?.pages.flat()??[]).filter(message=>{
+      if(seen.has(message.id)) return false;
+      seen.add(message.id);
+      return true;
+    });
+  },[messages.data]);
+  useEffect(()=>{if(messageListRef.current) messageListRef.current.scrollTop=0;},[filter]);
+  useEffect(()=>{
+    const root=messageListRef.current;
+    const marker=loadMoreRef.current;
+    if(!isDesktop||!root||!marker||!messages.hasNextPage||messages.isFetchingNextPage||messages.isFetchNextPageError) return;
+    const observer=new IntersectionObserver(entries=>{
+      if(entries[0]?.isIntersecting) void messages.fetchNextPage();
+    },{root,rootMargin:'0px 0px 240px 0px'});
+    observer.observe(marker);
+    return()=>observer.disconnect();
+  },[items.length,messages.hasNextPage,messages.isFetchingNextPage,messages.isFetchNextPageError,messages.fetchNextPage]);
   const selectRelative=(step:number)=>{const index=items.findIndex(m=>m.id===selected);const next=items[index+step];if(next)setSelected(next.id);};
   const mailHtml=useMemo(()=>prepareMailHtml(detail.data?.html??''),[detail.data?.html]);
   const documentHtml=`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><style>html{scrollbar-width:thin;scrollbar-color:#aeb8c6 transparent}html::-webkit-scrollbar{width:8px;height:8px}html::-webkit-scrollbar-thumb{background:#aeb8c6;border:2px solid white;border-radius:999px}html::-webkit-scrollbar-track{background:transparent}body{font:14px/1.6 Segoe UI, sans-serif;color:#243044;padding:8px}</style>${mailHtml.html}`;
@@ -91,19 +121,19 @@ export default function App({ dark, toggleTheme }: { dark: boolean; toggleTheme:
           <div className="account-actions"><Button size="small" appearance="subtle" icon={<ArrowSync24Regular/>} aria-label={a.enabled&&a.status!=='error'?`Sync ${a.email}`:`Reconnect ${a.email}`} onClick={()=>a.authType==='google'&&(!a.enabled||a.status==='error')?googleReconnect.mutate(a.id):a.enabled?sync.mutate(a.id):setReconnectId(a.id)} disabled={sync.isPending||googleReconnect.isPending}/><Button size="small" appearance="subtle" icon={<Delete24Regular/>} aria-label={`Remove ${a.email}`} onClick={()=>setDeleteId(a.id)}/></div>
         </div>)}</div>
         {selectedAccount?.authType==='google'&&<><div className="section-label">GMAIL LABELS</div><nav aria-label="Gmail labels" className="nav-group">{gmailLabels.data?.map(label=>{const info=gmailLabelInfo(label.id,label.name);return <button key={label.id} className={`nav-item ${labelId===label.id?'active':''}`} onClick={()=>chooseLabel(label.id)} title={info.title}>{info.icon}<span className="label-text">{info.title}</span></button>;})}</nav></>}
-        <button className="sidebar-footer" onClick={()=>setSettingsOpen(true)}><Settings24Regular/> Settings</button>
       </aside>}
       <section className="list-panel">
-        <div className="list-head"><div className="heading-line">{!leftOpen&&<Button appearance="subtle" icon={<ChevronRight24Regular/>} aria-label="Show navigation" onClick={()=>setLeftOpen(true)}/>}<div><div className="eyebrow">YOUR MAIL</div><h1>{labelId ? gmailLabels.data?.find(label=>label.id===labelId)?.name : accountId ? selectedAccount?.name : view==='all'?'All inboxes':view[0].toUpperCase()+view.slice(1)}</h1></div></div><Button appearance="subtle" icon={<ArrowSync24Regular/>} aria-label="Sync all accounts" onClick={()=>accounts.data?.filter(a=>a.enabled).forEach(a=>sync.mutate(a.id))} disabled={!accounts.data?.length||sync.isPending}/></div>
-        <div className="search-box"><Search24Regular/><Input appearance="underline" placeholder="Search sender or subject" value={search} onChange={(_,d)=>{setSearch(d.value);setOffset(0)}} aria-label="Search mail"/></div>
+        <div className="list-head"><div className="heading-line">{!leftOpen&&<Button appearance="subtle" icon={<ChevronRight24Regular/>} aria-label="Show navigation" onClick={()=>setLeftOpen(true)}/>}<div><div className="eyebrow">YOUR MAIL</div><h1>{listTitle}</h1></div></div><Button appearance="subtle" icon={<ArrowSync24Regular/>} aria-label="Sync all accounts" onClick={()=>accounts.data?.filter(a=>a.enabled).forEach(a=>sync.mutate(a.id))} disabled={!accounts.data?.length||sync.isPending}/></div>
+        <div className="search-box"><Search24Regular/><Input appearance="underline" placeholder="Search sender or subject" value={search} onChange={(_,d)=>setSearch(d.value)} aria-label="Search mail"/></div>
         {!isDesktop && <div className="notice">Open MailSpace as a desktop app to connect and read IMAP accounts.</div>}
         {sync.isError&&<div className="notice error" role="alert">{errorText(sync.error)}</div>}
         {googleReconnect.isError&&<div className="notice error" role="alert">{errorText(googleReconnect.error)}</div>}
         {messages.isError&&<div className="notice error" role="alert">{errorText(messages.error)}</div>}
-        <div className="message-list">{messages.isLoading&&isDesktop?<div className="centered"><Spinner label="Loading mail"/></div>:items.length?items.map((m:Message)=><button key={m.id} className={`message-row ${selected===m.id?'selected':''} ${!m.isRead?'unread':''}`} onClick={()=>{setSelected(m.id);setRightOpen(true);}}>
+        <div className="message-list" ref={messageListRef}>{messages.isLoading&&isDesktop?<div className="centered"><Spinner label="Loading mail"/></div>:items.length?items.map((m:Message)=><button key={m.id} className={`message-row ${selected===m.id?'selected':''} ${!m.isRead?'unread':''}`} onClick={()=>{setSelected(m.id);setRightOpen(true);}}>
           <span className="sender-avatar">{m.sender.slice(0,1).toUpperCase()||'@'}</span><span className="message-main"><span className="message-top"><strong>{m.sender||'Unknown sender'}</strong><time>{dateLabel(m.date)}</time></span><span className="subject-line">{m.subject||'(no subject)'}</span><span className="snippet-line">{m.snippet||m.accountEmail}</span></span><span className="message-badges">{m.hasAttachments&&<Attach24Regular/>}{m.flagged&&<Star24Regular/>}{!m.isRead&&<i/>}</span>
-        </button>):<div className="empty-state"><div className="empty-icon"><Mail24Regular/></div><h2>{accounts.data?.length?'No messages found':'Your inboxes, together'}</h2><p>{accounts.data?.length?'Try another search or sync an account.':'Connect your first email account to see everything in one place.'}</p>{isDesktop&&!accounts.data?.length&&<Button appearance="primary" onClick={()=>setAddOpen(true)}>Add account</Button>}</div>}</div>
-        <div className="list-footer"><span>{items.length ? `${offset+1}–${offset+items.length} messages` : 'No messages'}</span><div><Button size="small" disabled={offset===0} onClick={()=>setOffset(Math.max(0,offset-50))}>Previous</Button><Button size="small" disabled={items.length<50} onClick={()=>setOffset(offset+50)}>Next</Button></div></div>
+        </button>):<div className="empty-state"><div className="empty-icon"><Mail24Regular/></div><h2>{accounts.data?.length?'No messages found':'Your inboxes, together'}</h2><p>{accounts.data?.length?'Try another search or sync an account.':'Connect your first email account to see everything in one place.'}</p>{isDesktop&&!accounts.data?.length&&<Button appearance="primary" onClick={()=>setAddOpen(true)}>Add account</Button>}</div>}
+          {items.length>0&&<><div ref={loadMoreRef} className="load-more-marker" aria-hidden="true"/>{messages.isFetchingNextPage&&<div className="load-more-status" role="status"><Spinner size="tiny" label="Loading more mail"/></div>}{messages.isFetchNextPageError&&<div className="load-more-status" role="alert"><Button size="small" onClick={()=>void messages.fetchNextPage()}>Retry loading mail</Button></div>}</>}
+        </div>
       </section>
       {rightOpen&&<main className="reader-panel">{selected ? <>{detail.isLoading?<div className="centered"><Spinner label="Loading message"/></div>:detail.isError?<div className="notice error" role="alert">{errorText(detail.error)}</div>:detail.data&&<>
         <div className="reader-toolbar"><span>MESSAGE</span><div><Button appearance="subtle" icon={<ChevronLeft24Regular/>} aria-label="Previous message" onClick={()=>selectRelative(-1)}/><Button appearance="subtle" icon={<ChevronRight24Regular/>} aria-label="Next message" onClick={()=>selectRelative(1)}/><Button appearance="subtle" icon={<ChevronRight24Regular/>} aria-label="Hide reader" onClick={()=>setRightOpen(false)}/></div></div>

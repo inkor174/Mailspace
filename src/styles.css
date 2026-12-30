@@ -20,10 +20,28 @@
 .sidebar{resize:none;overflow-x:hidden;overflow-y:auto}
 .sidebar>*{flex-shrink:0}
 .sidebar .add-button{min-height:32px;align-self:stretch}
+.sidebar>.add-button+.nav-group{margin-top:16px}
 .sidebar .label-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .list-panel,.reader-panel{resize:none;overflow:hidden}
 .message-list,.reader-content{overflow-x:hidden;overflow-y:auto}
 .reader-content{flex:1;min-height:0}
+.load-more-marker{height:1px}
+.load-more-status{display:flex;justify-content:center;padding:12px;color:var(--colorNeutralForeground3)}
+
+/* Balance the small controls and metadata against Jersey 15 headings. */
+.message-top time{font-size:18px}
+.sender-card{flex-wrap:wrap;gap:14px;padding:12px 0 18px}
+.sender-card .sender-avatar.large{width:48px;height:48px;font-size:23px}
+.sender-card div{flex:1}
+.sender-card strong{font-size:20px;font-weight:400;line-height:1.2}
+.sender-card small{font-size:16px;line-height:1.25}
+.sender-card time{font-size:16px}
+.reader-quick-actions{align-items:center;flex-wrap:wrap;gap:10px;padding:14px 0}
+.reader-quick-actions .fui-Button{min-height:32px;font-size:17px}
+.reader-quick-actions small{font-size:17px;line-height:1.25}
+.title-actions{display:flex;gap:4px}
+.title-actions .fui-Button{min-width:40px;height:40px}
+.title-actions svg{width:23px;height:23px;font-size:23px}
 
 /* WebView2 uses Chromium scrollbars; keep them narrow and theme-aware. */
 .sidebar,.message-list,.reader-content,.form-grid,.settings-content,.external-url{
